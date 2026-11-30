@@ -88,6 +88,24 @@ pub fn render_guide_panel(frame: &mut Frame, app: &mut App, area: Rect) {
                 }
                 return Line::from(Span::styled(text, selected_style));
             }
+            if let Some(PanelTarget::Finding(fi)) = row.target
+                && let Some(f) = app
+                    .guide
+                    .loaded
+                    .as_ref()
+                    .and_then(|l| l.guide.findings.get(fi))
+                && let Some(rest) = text.strip_prefix("  ")
+                && let Some(glyph) = rest.chars().next()
+            {
+                return Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(
+                        glyph.to_string(),
+                        styles::guide_finding_style(theme, f.level),
+                    ),
+                    Span::raw(rest[glyph.len_utf8()..].to_string()),
+                ]);
+            }
             let is_heading = row.target.is_none()
                 && (text.starts_with("  Tour") || text.starts_with("Not checked"));
             if is_heading {

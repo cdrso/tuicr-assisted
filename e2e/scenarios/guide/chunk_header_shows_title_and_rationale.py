@@ -36,7 +36,7 @@ def main(s: Scenario) -> None:
     tui.keys("Escape").wait_gone("model opinions")  # the Guide panel opens on load (T7)
     tui.keys(">").wait_for("guide C1 1/1")
     tui.wait_for("┄ C1 · ")
-    tui.wait_for(r"risk H \(judge\)")
+    tui.wait_for(r"risk H \(AI review\)")
     tui.wait_for("author: ")
     tui.type(":guide off").keys("Enter")
     tui.wait_gone("┄ C1")

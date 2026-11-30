@@ -63,16 +63,16 @@ before you read any code. It opens by itself on the first successful load in a t
 `q` close it.
 
 ```
-┌ Guide · judge claude-sonnet-5-5 · 13:40 · 74s · model opinions, not verdicts ──────── 1/4 approved ┐
+┌ Guide · AI review by claude-sonnet-5-5 · 13:40 · 74s · model opinions, not verdicts ──────── 1/4 approved ┐
 │ Task      Batch-insert records in one transaction                                                 │
 │ Summary   Service wraps writes in one transaction.                                                │
 │ Touches   dependency manifest                                                                     │
 │ Checks    ✓ cargo test -p store (212 passed)                                                      │
-│ Not checked by judge: did not run tests · did not read generated code                             │
+│ Not checked by the AI review: did not run tests · did not read generated code                     │
 │                                                                                                   │
 │   Tour                                      risk        hunks   findings                          │
-│ ▸ C1  Transactional batch in AaaaService    H judge     0/3     ▲1 △1                             │
-│   C2  Processor delegates to repo           M judge     2/2 ✓                                     │
+│ ▸ C1  Transactional batch in AaaaService    H AI review  0/3     ▲1 △1                             │
+│   C2  Processor delegates to repo           M AI review  2/2 ✓                                     │
 │   —   Not in any chunk                      ?           0/1                                       │
 │ ▸ Findings (3)  ▲1 △1 ✓1 — Enter to expand                                                        │
 │ ▸ Claims (2) — Enter to expand                                                                    │
@@ -85,7 +85,7 @@ before you read any code. It opens by itself on the first successful load in a t
   guide names none) and when it ran.
 - The Tour lists one row per chunk in tour order, then the implicit "Not in any chunk" chunk (`—`, risk `?`). The
   hunks column is reviewed over total stops, with `✓` once the chunk is approved; the findings column counts the
-  judge findings for the chunk (`▲` attention, `△` review, `✓` checked).
+  AI review findings for the chunk (`▲` attention, `△` review, `✓` checked).
 - Findings, Claims, Unanchored (with the reason each item no longer matches) and Walkthrough are collapsed sections;
   `Enter` on one expands or collapses it. A finding reads `▲ F1 src/x.rs:17 <title>` with its failure scenario (or
   body) indented below.
@@ -121,15 +121,17 @@ While a guide is loaded and shown the hint line leads with `> next stop · a app
 Every hunk that is a stop gets a header block directly above its `@@` line while a guide is loaded:
 
 ```
-┄ C1 · Transactional batch in AaaaService · risk H (judge) · 1/3
+┄ C1 · Transactional batch in AaaaService · risk H (AI review) · ▲1 △1 · 1/3
   author: Moves the batch commit into one transaction so a mid-batch failure cannot leave the store half written.
 ```
 
 - Line 1 is the chunk id, its title (cut with `…` to fit), the risk letter `H`/`M`/`L`/`?` with who gave it in
-  parentheses (`risk ?` when the guide gives none), and this stop's place in the chunk (`1/3`). A hunk shared by
+  parentheses (`risk ?` when the guide gives none), and the chunk's open finding counts (`▲` attention, `△` review; zero counts and `✓` checked are left out), and this
+  stop's place in the chunk (`1/3`). Colours are a heat scale, red for high, orange for medium, yellow for low, dim
+  for `?`; green is never used for risk. A hunk shared by
   several chunks names the others: ` · also C3`. The implicit chunk shows `—` and "Not in any chunk".
 - On a chunk's first stop only, up to three rows of its rationale follow, prefixed with their source (`author:` or
-  `judge:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
+  `AI review:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
   the only signal.
 - A reviewed hunk (collapsed by tuicr) shows only the title row, with `✓` after the dashes.
 - The rows are read-only context. `:guide off` removes every one of them.
@@ -191,9 +193,9 @@ range is stale.
 - **It never hides code.** A guide changes order and emphasis, never visibility. Changes no chunk covers are kept
   and form an explicit last stop, "Not in any chunk". `:guide off` returns the plain diff.
 - **Unknown risk shows `?`.** A missing risk is not low risk; tuicr never fills it in.
-- **Reasons and sources travel with levels.** Each level says who gave it (`judge`, `author`, `heuristic`,
-  `human`).
-- **Judge text is a model's opinion, not a verdict.** Findings say a reviewer flagged something or checked it;
-  they never mean the code is safe, verified, or approved. Only you decide, and judge output reaches your export
+- **Reasons and sources travel with levels.** Each level says who gave it (`AI review`, `author`, `heuristic`,
+  `you`; the file format spells the first `judge`).
+- **AI review text is a model's opinion, not a verdict.** Findings say a reviewer flagged something or checked it;
+  they never mean the code is safe, verified, or approved. Only you decide, and AI review output reaches your export
   only if you turn it into your own comment.
 - **Stale is visible.** Items that no longer match the diff are reported as unanchored, never dropped silently.

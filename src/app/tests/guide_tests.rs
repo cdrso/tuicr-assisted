@@ -1154,8 +1154,8 @@ fn first_stop_rows_include_rationale_up_to_three_lines() {
         vec![file("src/a.rs", "    let x = 1;")],
         &[rich_chunk("C1", "Batch", "src/a.rs", "let x = 1;", &extra)],
     );
-    let rows = app.guide_header_rows(0, 0, 40);
-    assert_eq!(rows[0].text, "┄ C1 · Batch · risk H (judge) · 1/1");
+    let rows = app.guide_header_rows(0, 0, 50);
+    assert_eq!(rows[0].text, "┄ C1 · Batch · risk H (AI review) · 1/1");
     assert!(rows[0].is_title);
     assert_eq!(rows[0].risk, Some(crate::guide::model::Level::High));
     assert_eq!(rows.len(), 4, "{rows:?}");
@@ -1188,7 +1188,7 @@ fn later_stop_has_title_row_only() {
     let first = app.guide_header_rows(0, 0, 60);
     assert_eq!(first.len(), 2, "{first:?}");
     assert!(first[0].text.ends_with("· 1/2"), "{first:?}");
-    assert_eq!(first[1].text, "  judge: why");
+    assert_eq!(first[1].text, "  AI review: why");
     let later = app.guide_header_rows(0, 1, 60);
     assert_eq!(later.len(), 1, "{later:?}");
     assert!(later[0].text.ends_with("· 2/2"), "{later:?}");
@@ -1204,7 +1204,10 @@ fn reviewed_hunk_shows_title_with_check_only() {
     app.guide_next_stop();
     app.guide_approve_current_chunk();
     let rows = app.guide_header_rows(0, 0, 60);
-    assert_eq!(texts(&rows), vec!["┄ ✓ C1 · Batch · risk H (judge) · 1/1"]);
+    assert_eq!(
+        texts(&rows),
+        vec!["┄ ✓ C1 · Batch · risk H (AI review) · 1/1"]
+    );
 }
 
 #[test]
@@ -1485,7 +1488,7 @@ fn panel_rows_show_task_summary_and_tour_in_order() {
     let checks = pos_of(&rows, "Checks");
     let limits = pos_of(
         &rows,
-        "Not checked by judge: did not run tests \u{b7} did not read generated code",
+        "Not checked by the AI review: did not run tests \u{b7} did not read generated code",
     );
     let tour = pos_of(&rows, "Tour");
     let c1 = pos_of(&rows, "C1");
@@ -1553,11 +1556,11 @@ fn tour_row_shows_risk_letter_source_and_hunk_counts() {
     let rows = row_texts(&app, 100);
     let c1 = &rows[pos_of(&rows, "C1")];
     assert!(c1.contains("Transactional batch"), "{c1}");
-    assert!(c1.contains("H judge"), "{c1}");
+    assert!(c1.contains("H AI review"), "{c1}");
     assert!(c1.contains("0/3"), "{c1}");
     assert!(c1.contains("\u{25b2}1 \u{25b3}1"), "{c1}");
     let c2 = &rows[pos_of(&rows, "C2")];
-    assert!(c2.contains("M judge") && c2.contains("0/1"), "{c2}");
+    assert!(c2.contains("M AI review") && c2.contains("0/1"), "{c2}");
 }
 
 #[test]
@@ -1600,7 +1603,7 @@ fn header_says_model_opinions_not_verdicts() {
     let (left, right) = app.guide_panel_title(120);
     assert_eq!(
         left,
-        " Guide \u{b7} judge claude-sonnet-5-5 \u{b7} 13:40 \u{b7} 74s \u{b7} model opinions, not verdicts "
+        " Guide \u{b7} AI review by claude-sonnet-5-5 \u{b7} 13:40 \u{b7} 74s \u{b7} model opinions, not verdicts "
     );
     assert_eq!(right, " 0/2 approved ");
     let mut bare = three_file_app();
@@ -1610,7 +1613,7 @@ fn header_says_model_opinions_not_verdicts() {
             {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
     );
     let (left, _) = bare.guide_panel_title(120);
-    assert!(left.contains("judge unknown model"), "{left}");
+    assert!(left.contains("AI review by unknown model"), "{left}");
     assert!(left.contains("model opinions, not verdicts"), "{left}");
 }
 
@@ -1977,4 +1980,124 @@ fn panel_hint_names_its_keys() {
         "{}",
         status_line(&app)
     );
+}
+
+/// D29: medium risk must be readable on the normal background. `message_warning_fg` is the text colour drawn ON the
+/// warning background (black in the dark theme), so medium is derived from the high and low colours instead.
+#[test]
+fn medium_risk_colour_is_readable_on_the_normal_background() {
+    let theme = crate::theme::Theme::dark();
+    let medium =
+        crate::ui::styles::guide_risk_style(&theme, Some(&crate::guide::model::Level::Medium)).fg;
+    assert_ne!(medium, Some(theme.message_warning_fg));
+    assert_eq!(
+        medium,
+        Some(crate::theme::blend(
+            theme.comment_issue,
+            theme.message_warning_bg,
+            50
+        ))
+    );
+}
+
+fn all_judge_guide() -> serde_json::Value {
+    let mut g = rich_guide();
+    g["walkthrough_source"] = "judge".into();
+    g["chunks"][0]["rationale"] = "why".into();
+    g["chunks"][0]["rationale_source"] = "judge".into();
+    g
+}
+
+#[test]
+fn no_screen_text_says_judge() {
+    let mut app = three_file_app();
+    let _dir = load_value(&mut app, all_judge_guide());
+    let mut all = row_texts(&app, 120);
+    app.guide.panel_expanded.extend([
+        PanelSection::Findings,
+        PanelSection::Claims,
+        PanelSection::Unanchored,
+        PanelSection::Walkthrough,
+    ]);
+    all.extend(row_texts(&app, 120));
+    for (fi, hi) in [(0, 0), (1, 0), (2, 0)] {
+        all.extend(texts(&app.guide_header_rows(fi, hi, 120)));
+    }
+    let (l, r) = app.guide_panel_title(200);
+    all.push(l);
+    all.push(r);
+    assert!(
+        all.iter().all(|t| !t.to_lowercase().contains("judge")),
+        "{all:#?}"
+    );
+    assert!(all.iter().any(|t| t.contains("AI review")), "{all:#?}");
+    assert!(all.iter().any(|t| t.contains("AI review: why")), "{all:#?}");
+}
+
+#[test]
+fn header_title_shows_finding_counts() {
+    let mut app = three_file_app();
+    let _dir = load_value(&mut app, rich_guide());
+    let rows = app.guide_header_rows(0, 0, 120);
+    // C1 owns F1 (attention) and F2 (review); F3 is checked and anchors to src/a.rs.
+    assert!(
+        rows[0]
+            .text
+            .contains("risk H (AI review) \u{b7} \u{25b2}1 \u{25b3}1 \u{b7} "),
+        "{rows:?}"
+    );
+    assert!(!rows[0].text.contains('\u{2713}'), "{rows:?}");
+    let narrow = app.guide_header_rows(0, 0, 30);
+    assert!(
+        narrow[0].text.contains("\u{25b2}1 \u{25b3}1") && narrow[0].text.contains("1/"),
+        "{narrow:?}"
+    );
+}
+
+#[test]
+fn header_counts_omit_zero_and_checked() {
+    let mut app = three_file_app();
+    let mut g = rich_guide();
+    g["findings"] = serde_json::json!([
+        {"id": "F2", "level": "review", "title": "t", "file": "src/c.rs", "line": 2, "chunk": "C1"},
+        {"id": "F3", "level": "checked", "title": "t", "file": "src/a.rs", "line": 2, "chunk": "C1"}
+    ]);
+    let _dir = load_value(&mut app, g);
+    let t = app.guide_header_rows(0, 0, 120)[0].text.clone();
+    assert!(
+        t.contains(" \u{b7} \u{25b3}1 \u{b7} ")
+            && !t.contains('\u{25b2}')
+            && !t.contains('\u{2713}'),
+        "{t}"
+    );
+    let mut g = rich_guide();
+    g["findings"] = serde_json::json!([]);
+    let _dir = load_value(&mut app, g);
+    let t = app.guide_header_rows(0, 0, 120)[0].text.clone();
+    assert!(!t.contains('\u{25b2}') && !t.contains('\u{25b3}'), "{t}");
+    assert!(t.contains("risk H (AI review) \u{b7} 1/"), "{t}");
+}
+
+#[test]
+fn risk_colours_are_a_heat_scale_without_green() {
+    use crate::guide::model::Level;
+    for theme in [crate::theme::Theme::dark(), crate::theme::Theme::light()] {
+        let c = |l| crate::ui::styles::guide_risk_style(&theme, Some(&l)).fg;
+        let (h, m, l) = (c(Level::High), c(Level::Medium), c(Level::Low));
+        assert!(h != m && m != l && h != l);
+        assert!([h, m, l].iter().all(|x| *x != Some(theme.reviewed)));
+        assert_eq!(h, Some(theme.comment_issue));
+        assert_eq!(
+            l,
+            Some(crate::theme::blend(
+                theme.message_warning_bg,
+                theme.fg_primary,
+                40
+            ))
+        );
+        assert_eq!(
+            crate::ui::styles::guide_risk_style(&theme, None).fg,
+            Some(theme.fg_dim)
+        );
+    }
 }

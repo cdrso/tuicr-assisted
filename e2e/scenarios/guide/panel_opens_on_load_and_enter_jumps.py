@@ -42,7 +42,7 @@ def main(s: Scenario) -> None:
     write_guide(path, [MAIN, README])
     tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
     tui.wait_for("model opinions, not verdicts")
-    tui.wait_for("judge test-model")
+    tui.wait_for("AI review by test-model")
     tui.wait_for("C2 +Docs")
     tui.keys("j", "Enter")
     tui.wait_gone("model opinions")

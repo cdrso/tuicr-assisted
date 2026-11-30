@@ -368,14 +368,30 @@ mod tests {
     }
 }
 
-/// Chunk header title colour by risk level (derived from existing slots; letters carry the meaning too). // guide:
-pub fn guide_risk_style(theme: &Theme, level: Option<&crate::guide::model::Level>) -> Style {
+/// Heat-scale colour per risk level (SPEC A2): red, orange, yellow; no green (green means added/reviewed). // guide:
+fn guide_heat(theme: &Theme, level: Option<&crate::guide::model::Level>) -> Color {
     use crate::guide::model::Level;
-    let fg = match level {
+    use crate::theme::blend;
+    match level {
         Some(Level::High) => theme.comment_issue,
-        Some(Level::Medium) => theme.message_warning_fg,
-        Some(Level::Low) => theme.reviewed,
+        Some(Level::Medium) => blend(theme.comment_issue, theme.message_warning_bg, 50),
+        Some(Level::Low) => blend(theme.message_warning_bg, theme.fg_primary, 40),
         None => theme.fg_dim,
+    }
+}
+
+/// Chunk header title colour by risk level; the letter is always there, so colour is never the only signal. // guide:
+pub fn guide_risk_style(theme: &Theme, level: Option<&crate::guide::model::Level>) -> Style {
+    Style::default().fg(guide_heat(theme, level))
+}
+
+/// Finding glyph colour: `▲` high colour, `△` medium colour, `✓` dim. // guide:
+pub fn guide_finding_style(theme: &Theme, level: crate::guide::model::FindingLevel) -> Style {
+    use crate::guide::model::{FindingLevel, Level};
+    let fg = match level {
+        FindingLevel::Attention => guide_heat(theme, Some(&Level::High)),
+        FindingLevel::Review => guide_heat(theme, Some(&Level::Medium)),
+        FindingLevel::Checked => theme.fg_dim,
     };
     Style::default().fg(fg)
 }

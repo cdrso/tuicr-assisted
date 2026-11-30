@@ -127,7 +127,7 @@ impl App {
         hunk_idx: usize,
         width: usize,
     ) -> Vec<GuideHeaderRow> {
-        use crate::guide::model::{Level, Source};
+        use crate::guide::model::{FindingLevel, Level};
         use unicode_width::UnicodeWidthStr;
         if !self.guide.decorations {
             return Vec::new();
@@ -166,17 +166,15 @@ impl App {
             Some(Level::Low) => "L",
             None => "?",
         };
-        let source = risk.map_or(String::new(), |r| {
-            format!(
-                " ({})",
-                match r.source {
-                    Source::Judge => "judge",
-                    Source::Author => "author",
-                    Source::Heuristic => "heuristic",
-                    Source::Human => "human",
-                }
-            )
-        });
+        let source = risk.map_or(String::new(), |r| format!(" ({})", source_label(&r.source)));
+        let counts = finding_counts(
+            chunk_findings(loaded, chunk, guide_chunk).filter(|f| f.level != FindingLevel::Checked),
+        );
+        let counts = if counts.is_empty() {
+            counts
+        } else {
+            format!(" \u{b7} {counts}")
+        };
         let also = if positions.len() > 1 {
             let ids: Vec<&str> = positions[1..].iter().map(|&p| id_of(p)).collect();
             format!(" \u{b7} also {}", ids.join(", "))
@@ -188,13 +186,21 @@ impl App {
             if reviewed { "\u{2713} " } else { "" },
             id_of(primary)
         );
-        let tail = format!(
-            " \u{b7} risk {letter}{source} \u{b7} {}/{}{also}",
-            stop_pos + 1,
-            chunk.stops.len()
-        );
+        let stop = format!(" \u{b7} {}/{}{also}", stop_pos + 1, chunk.stops.len());
+        // Truncate the title first; when even that is not enough, shed the risk wording (never counts or stop index).
+        let tails = [
+            format!(" \u{b7} risk {letter}{source}{counts}{stop}"),
+            format!(" \u{b7} risk {letter}{counts}{stop}"),
+            format!("{counts}{stop}"),
+            format!("{counts} \u{b7} {}/{}", stop_pos + 1, chunk.stops.len()),
+            format!(" \u{b7} {}/{}", stop_pos + 1, chunk.stops.len()),
+        ];
         let title = guide_chunk.map_or("Not in any chunk", |c| c.title.as_str());
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let tail = tails
+            .iter()
+            .find(|t| head.width() + t.width() + 2 <= avail)
+            .unwrap_or(&tails[4]);
         let fixed = head.width() + tail.width();
         let line = if fixed + title.width() <= avail {
             format!("{head}{title}{tail}")
@@ -214,13 +220,10 @@ impl App {
             && let Some(rationale) = c.rationale.as_deref()
             && !rationale.trim().is_empty()
         {
-            let label = match c.rationale_source {
-                Some(Source::Judge) => "judge",
-                Some(Source::Author) => "author",
-                Some(Source::Heuristic) => "heuristic",
-                Some(Source::Human) => "human",
-                None => "rationale",
-            };
+            let label = c
+                .rationale_source
+                .as_ref()
+                .map_or("rationale", source_label);
             let text = format!("{label}: {rationale}");
             let mut wrapped = wrap_cells(&text, avail.saturating_sub(2).max(1));
             let truncated = wrapped.len() > 3;
@@ -937,6 +940,42 @@ fn wrap_block(
     rows
 }
 
+/// The one on-screen name for a source (SPEC A1); the guide format keeps `"judge"`.
+pub(crate) fn source_label(source: &crate::guide::model::Source) -> &'static str {
+    use crate::guide::model::Source;
+    match source {
+        Source::Judge => "AI review",
+        Source::Author => "author",
+        Source::Heuristic => "heuristic",
+        Source::Human => "you",
+    }
+}
+
+/// The findings that belong to a chunk: `finding.chunk == id`, else the chunk has a stop on the anchored hunk.
+fn chunk_findings<'a>(
+    loaded: &'a LoadedGuide,
+    ac: &'a crate::guide::anchor::AnchoredChunk,
+    gc: Option<&'a crate::guide::model::Chunk>,
+) -> impl Iterator<Item = &'a crate::guide::model::Finding> {
+    loaded
+        .guide
+        .findings
+        .iter()
+        .enumerate()
+        .filter(move |(fi, f)| match (&f.chunk, gc) {
+            (Some(id), Some(c)) => *id == c.id,
+            (Some(_), None) => false,
+            (None, _) => loaded.anchored.findings.iter().any(|af| {
+                af.finding_idx == *fi
+                    && ac
+                        .stops
+                        .iter()
+                        .any(|s| s.path == af.path && s.hunk_idx == Some(af.hunk_idx))
+            }),
+        })
+        .map(|(_, f)| f)
+}
+
 fn finding_symbol(level: crate::guide::model::FindingLevel) -> char {
     use crate::guide::model::FindingLevel;
     match level {
@@ -1165,7 +1204,7 @@ impl App {
             .and_then(|p| p.model.as_deref())
             .filter(|m| !m.trim().is_empty())
             .unwrap_or("unknown model");
-        let mut left = format!(" Guide \u{b7} judge {model}");
+        let mut left = format!(" Guide \u{b7} AI review by {model}");
         // HH:MM of `created_at` (ISO 8601: the text after the `T`).
         if let Some(hhmm) = producer
             .and_then(|p| p.created_at.as_deref())
@@ -1192,7 +1231,7 @@ impl App {
 
     /// The panel body, top to bottom (SPEC §8.3). Pure; every row fits `width` cells.
     pub fn guide_panel_rows(&self, width: usize) -> Vec<PanelRow> {
-        use crate::guide::model::{CheckResult, Level, Source};
+        use crate::guide::model::{CheckResult, Level};
         use unicode_width::UnicodeWidthStr;
         let Some(loaded) = &self.guide.loaded else {
             return Vec::new();
@@ -1240,7 +1279,7 @@ impl App {
         }
         if !g.judge_limits.is_empty() {
             for text in wrap_block(
-                "Not checked by judge: ",
+                "Not checked by the AI review: ",
                 2,
                 &g.judge_limits.join(" \u{b7} "),
                 w,
@@ -1274,13 +1313,7 @@ impl App {
                             Level::Medium => "M",
                             Level::Low => "L",
                         };
-                        let source = match r.source {
-                            Source::Judge => "judge",
-                            Source::Author => "author",
-                            Source::Heuristic => "heuristic",
-                            Source::Human => "human",
-                        };
-                        format!("{letter} {source}")
+                        format!("{letter} {}", source_label(&r.source))
                     });
                 let reviewed = ac
                     .stops
@@ -1292,20 +1325,6 @@ impl App {
                 } else {
                     ""
                 };
-                let in_chunk =
-                    g.findings
-                        .iter()
-                        .enumerate()
-                        .filter(|(fi, f)| match (&f.chunk, gc) {
-                            (Some(id), Some(c)) => *id == c.id,
-                            (Some(_), None) => false,
-                            (None, _) => loaded.anchored.findings.iter().any(|af| {
-                                af.finding_idx == *fi
-                                    && ac.stops.iter().any(|s| {
-                                        s.path == af.path && s.hunk_idx == Some(af.hunk_idx)
-                                    })
-                            }),
-                        });
                 tour.push(TourRow {
                     id: self.guide_chunk_id(pos),
                     title: gc
@@ -1315,7 +1334,7 @@ impl App {
                         .join(" "),
                     risk,
                     hunks: format!("{reviewed}/{}{check}", ac.stops.len()),
-                    findings: finding_counts(in_chunk.map(|(_, f)| f)),
+                    findings: finding_counts(chunk_findings(loaded, ac, gc)),
                 });
             }
             let id_w = tour.iter().map(|t| t.id.width()).max().unwrap_or(1).max(2);
@@ -1447,13 +1466,10 @@ impl App {
             }
         }
         if let Some(walk) = g.walkthrough.as_deref().filter(|t| !t.trim().is_empty()) {
-            let source = match g.walkthrough_source {
-                Some(Source::Judge) => "judge, ",
-                Some(Source::Author) => "author, ",
-                Some(Source::Heuristic) => "heuristic, ",
-                Some(Source::Human) => "human, ",
-                None => "",
-            };
+            let source = g
+                .walkthrough_source
+                .as_ref()
+                .map_or(String::new(), |s| format!("{}, ", source_label(s)));
             section(
                 &mut rows,
                 PanelSection::Walkthrough,
