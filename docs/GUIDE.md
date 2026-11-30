@@ -76,6 +76,24 @@ There is no wrap-around: at the end the message is `end of tour · N/M chunks ap
 `start of tour`. A stop in a file hidden by a filter is skipped with `skipped <path> (hidden by a filter)`.
 While a guide is loaded and shown the hint line leads with `> next stop · a approve`; after `:guide off` the keys and the hint are gone.
 
+## Chunk headers in the diff
+
+Every hunk that is a stop gets a header block directly above its `@@` line while a guide is loaded:
+
+```
+┄ C1 · Transactional batch in AaaaService · risk H (judge) · 1/3
+  author: Moves the batch commit into one transaction so a mid-batch failure cannot leave the store half written.
+```
+
+- Line 1 is the chunk id, its title (cut with `…` to fit), the risk letter `H`/`M`/`L`/`?` with who gave it in
+  parentheses (`risk ?` when the guide gives none), and this stop's place in the chunk (`1/3`). A hunk shared by
+  several chunks names the others: ` · also C3`. The implicit chunk shows `—` and "Not in any chunk".
+- On a chunk's first stop only, up to three rows of its rationale follow, prefixed with their source (`author:` or
+  `judge:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
+  the only signal.
+- A reviewed hunk (collapsed by tuicr) shows only the title row, with `✓` after the dashes.
+- The rows are read-only context. `:guide off` removes every one of them.
+
 ## Approving a chunk
 
 `a` acts on the current chunk (the chunk of the stop under the cursor, using the same bookmark rule for a hunk shared

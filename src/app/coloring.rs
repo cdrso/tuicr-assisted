@@ -123,6 +123,7 @@ impl AnnotatedLine {
             | Self::HunkHeader { file_idx, hunk_idx } => Some((*file_idx, *hunk_idx)),
             // Exhaustive list to force new variants to be considered.
             Self::PrInfoLine { .. }
+            | Self::GuideChunkHeader { .. } // guide:
             | Self::IssueCommentsHeader
             | Self::IssueComment { .. }
             | Self::ReviewCommentsHeader

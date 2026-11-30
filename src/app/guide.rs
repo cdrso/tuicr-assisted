@@ -11,12 +11,26 @@ use super::*;
 use crate::guide::anchor::{Anchored, anchor};
 use crate::guide::{Guide, parse_guide};
 
+/// Where the cursor was before a guide-driven rebuild: a diff line (by line numbers) or a hunk header (by hunk).
+enum GuideCursorAnchor {
+    Line(PrCursorAnchor),
+    Hunk { path: PathBuf, hunk_idx: usize },
+}
+
 /// A parsed guide with its current anchoring against the diff on screen.
 #[derive(Debug, Clone)]
 pub struct LoadedGuide {
     pub guide: Guide,
     pub anchored: Anchored,
     pub warnings: Vec<String>,
+}
+
+/// One pre-wrapped row of a chunk header block (SPEC §8.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuideHeaderRow {
+    pub text: String,
+    pub is_title: bool,
+    pub risk: Option<crate::guide::model::Level>,
 }
 
 /// What `App` keeps about the guide. `path` is `None` when no guide was ever requested.
@@ -60,6 +74,132 @@ fn read_guide(path: &std::path::Path) -> std::result::Result<crate::guide::Parse
 }
 
 impl App {
+    /// The header rows above a stop's hunk header (SPEC §8.6): the single source of row text and row count
+    /// for `rebuild_annotations`, both renderers, `file_render_body_height` and `annotation_row_height`.
+    /// `width` is the full row width; the 2-column cursor indicator is reserved here. Empty when decorations
+    /// are off or the hunk is not a stop.
+    pub(crate) fn guide_header_rows(
+        &self,
+        file_idx: usize,
+        hunk_idx: usize,
+        width: usize,
+    ) -> Vec<GuideHeaderRow> {
+        use crate::guide::model::{Level, Source};
+        use unicode_width::UnicodeWidthStr;
+        if !self.guide.decorations {
+            return Vec::new();
+        }
+        let Some(loaded) = &self.guide.loaded else {
+            return Vec::new();
+        };
+        let Some(file) = self.diff_files.get(file_idx) else {
+            return Vec::new();
+        };
+        let positions = loaded
+            .anchored
+            .chunk_positions_for_hunk(file.display_path(), hunk_idx);
+        let Some(&primary) = positions.first() else {
+            return Vec::new();
+        };
+        let avail = if width == 0 { 80 } else { width }.saturating_sub(2).max(1);
+        let chunk = &loaded.anchored.chunks[primary];
+        let guide_chunk = chunk.chunk_idx.and_then(|g| loaded.guide.chunks.get(g));
+        let id_of = |pos: usize| {
+            loaded.anchored.chunks[pos]
+                .chunk_idx
+                .and_then(|g| loaded.guide.chunks.get(g))
+                .map_or("\u{2014}", |c| c.id.as_str())
+        };
+        let stop_pos = chunk
+            .stops
+            .iter()
+            .position(|s| s.path == *file.display_path() && s.hunk_idx == Some(hunk_idx))
+            .unwrap_or(0);
+        let reviewed = self.is_hunk_reviewed(file_idx, hunk_idx);
+        let risk = guide_chunk.and_then(|c| c.risk.as_ref());
+        let letter = match risk.map(|r| &r.level) {
+            Some(Level::High) => "H",
+            Some(Level::Medium) => "M",
+            Some(Level::Low) => "L",
+            None => "?",
+        };
+        let source = risk.map_or(String::new(), |r| {
+            format!(
+                " ({})",
+                match r.source {
+                    Source::Judge => "judge",
+                    Source::Author => "author",
+                    Source::Heuristic => "heuristic",
+                    Source::Human => "human",
+                }
+            )
+        });
+        let also = if positions.len() > 1 {
+            let ids: Vec<&str> = positions[1..].iter().map(|&p| id_of(p)).collect();
+            format!(" \u{b7} also {}", ids.join(", "))
+        } else {
+            String::new()
+        };
+        let head = format!(
+            "\u{2504} {}{} \u{b7} ",
+            if reviewed { "\u{2713} " } else { "" },
+            id_of(primary)
+        );
+        let tail = format!(
+            " \u{b7} risk {letter}{source} \u{b7} {}/{}{also}",
+            stop_pos + 1,
+            chunk.stops.len()
+        );
+        let title = guide_chunk.map_or("Not in any chunk", |c| c.title.as_str());
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let fixed = head.width() + tail.width();
+        let line = if fixed + title.width() <= avail {
+            format!("{head}{title}{tail}")
+        } else if avail >= fixed + 2 {
+            format!("{head}{}{tail}", fit_cells(&title, avail - fixed, true))
+        } else {
+            fit_cells(&format!("{head}{title}{tail}"), avail, true)
+        };
+        let mut rows = vec![GuideHeaderRow {
+            text: line,
+            is_title: true,
+            risk: risk.map(|r| r.level.clone()),
+        }];
+        if stop_pos == 0
+            && !reviewed
+            && let Some(c) = guide_chunk
+            && let Some(rationale) = c.rationale.as_deref()
+            && !rationale.trim().is_empty()
+        {
+            let label = match c.rationale_source {
+                Some(Source::Judge) => "judge",
+                Some(Source::Author) => "author",
+                Some(Source::Heuristic) => "heuristic",
+                Some(Source::Human) => "human",
+                None => "rationale",
+            };
+            let text = format!("{label}: {rationale}");
+            let mut wrapped = wrap_cells(&text, avail.saturating_sub(2).max(1));
+            let truncated = wrapped.len() > 3;
+            wrapped.truncate(3);
+            if truncated && let Some(last) = wrapped.last_mut() {
+                *last = fit_cells(&format!("{last}\u{2026}"), last.width().max(1), true);
+            }
+            rows.extend(wrapped.into_iter().map(|row| GuideHeaderRow {
+                text: fit_cells(&format!("  {row}"), avail, false),
+                is_title: false,
+                risk: None,
+            }));
+        }
+        rows
+    }
+
+    /// Number of header rows above a hunk (mirrors for the height math).
+    pub(crate) fn guide_header_row_count(&self, file_idx: usize, hunk_idx: usize) -> usize {
+        self.guide_header_rows(file_idx, hunk_idx, self.diff_state.viewport_width)
+            .len()
+    }
+
     pub fn guide_loaded(&self) -> bool {
         self.guide.loaded.is_some()
     }
@@ -192,8 +332,21 @@ impl App {
         }
     }
 
-    fn capture_guide_cursor_anchor(&self) -> Option<PrCursorAnchor> {
+    fn capture_guide_cursor_anchor(&self) -> Option<GuideCursorAnchor> {
         let annotation = self.line_annotations.get(self.diff_state.cursor_line)?;
+        // A hunk header (or a chunk header row above it) is restored by hunk, not by line number: after an
+        // approve the hunk collapses to its header and line matching would fall back to the file's first row.
+        if let AnnotatedLine::HunkHeader { file_idx, hunk_idx }
+        | AnnotatedLine::GuideChunkHeader {
+            file_idx, hunk_idx, ..
+        } = annotation
+        {
+            let path = self.diff_files.get(*file_idx)?.display_path().clone();
+            return Some(GuideCursorAnchor::Hunk {
+                path,
+                hunk_idx: *hunk_idx,
+            });
+        }
         let (file_idx, old_lineno, new_lineno) = match annotation {
             AnnotatedLine::DiffLine {
                 file_idx,
@@ -210,14 +363,36 @@ impl App {
             other => (annotation_file_idx(other)?, None, None),
         };
         let path = self.diff_files.get(file_idx)?.display_path().clone();
-        Some(PrCursorAnchor {
+        Some(GuideCursorAnchor::Line(PrCursorAnchor {
             path,
             new_lineno,
             old_lineno,
-        })
+        }))
     }
 
-    fn restore_guide_cursor_anchor(&mut self, anchor: &PrCursorAnchor) {
+    fn restore_guide_cursor_anchor(&mut self, anchor: &GuideCursorAnchor) {
+        match anchor {
+            GuideCursorAnchor::Hunk { path, hunk_idx } => {
+                let file_idx = self
+                    .diff_files
+                    .iter()
+                    .position(|f| f.display_path() == path);
+                if let Some(line) = file_idx.and_then(|f| self.hunk_header_line(f, *hunk_idx)) {
+                    self.move_cursor_to_annotation(line);
+                } else {
+                    // The hunk is gone (diff changed): fall back to the file, as for a line anchor.
+                    self.restore_guide_line_anchor(&PrCursorAnchor {
+                        path: path.clone(),
+                        new_lineno: None,
+                        old_lineno: None,
+                    });
+                }
+            }
+            GuideCursorAnchor::Line(line_anchor) => self.restore_guide_line_anchor(line_anchor),
+        }
+    }
+
+    fn restore_guide_line_anchor(&mut self, anchor: &PrCursorAnchor) {
         let mut exact: Option<usize> = None;
         let mut old_side: Option<usize> = None;
         let mut file_first: Option<usize> = None;
@@ -285,6 +460,9 @@ impl App {
         };
         let (file_idx, hunk_idx) = match annotation {
             AnnotatedLine::HunkHeader { file_idx, hunk_idx }
+            | AnnotatedLine::GuideChunkHeader {
+                file_idx, hunk_idx, ..
+            }
             | AnnotatedLine::DiffLine {
                 file_idx, hunk_idx, ..
             }
@@ -438,7 +616,28 @@ impl App {
             && let Some(line) = self.hunk_header_line(file_idx, h)
         {
             self.move_cursor_to_annotation(line);
-            self.align_after_jump();
+            // D27: under `visible` (the default) a tour stop lands like a file jump, at the top of the view, so
+            // its code is on screen rather than pinned to the bottom edge. `top` / `center` are honoured as set.
+            if self.hunk_jump_align == HunkJumpAlign::Visible {
+                self.cursor_to_top();
+            } else {
+                self.align_after_jump();
+            }
+            // Keep the chunk header block above the hunk header on screen (SPEC §8.6).
+            let mut top = line;
+            while top > 0
+                && matches!(
+                    self.line_annotations.get(top - 1),
+                    Some(AnnotatedLine::GuideChunkHeader { .. })
+                )
+            {
+                top -= 1;
+            }
+            if self.diff_state.scroll_offset > top
+                && line - top < self.diff_state.viewport_height.max(1)
+            {
+                self.diff_state.scroll_offset = top;
+            }
         }
         Ok(())
     }
@@ -641,4 +840,80 @@ impl App {
         }
         Some(text)
     }
+}
+
+/// `s` clipped to at most `budget` display cells on a grapheme boundary. With `ellipsis`, a clipped string ends in
+/// `…` (counted in the budget).
+fn fit_cells(s: &str, budget: usize, ellipsis: bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    if s.width() <= budget {
+        return s.to_string();
+    }
+    let room = if ellipsis {
+        budget.saturating_sub(1)
+    } else {
+        budget
+    };
+    let mut out = String::new();
+    let mut used = 0;
+    for g in s.graphemes(true) {
+        let w = g.width();
+        if used + w > room {
+            break;
+        }
+        used += w;
+        out.push_str(g);
+    }
+    if ellipsis && budget >= 1 {
+        out.push('\u{2026}');
+    }
+    out
+}
+
+/// Greedy word wrap to `width` cells; words wider than a row are split on grapheme boundaries.
+fn wrap_cells(text: &str, width: usize) -> Vec<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut rows: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_w = 0;
+    for word in text.split_whitespace() {
+        let mut pieces: Vec<(String, usize)> = Vec::new();
+        if word.width() <= width {
+            pieces.push((word.to_string(), word.width()));
+        } else {
+            let mut piece = String::new();
+            let mut piece_w = 0;
+            for g in word.graphemes(true) {
+                let w = g.width();
+                if piece_w + w > width && !piece.is_empty() {
+                    pieces.push((std::mem::take(&mut piece), piece_w));
+                    piece_w = 0;
+                }
+                piece.push_str(g);
+                piece_w += w;
+            }
+            if !piece.is_empty() {
+                pieces.push((piece, piece_w));
+            }
+        }
+        for (piece, w) in pieces {
+            let sep = usize::from(!cur.is_empty());
+            if cur_w + sep + w > width && !cur.is_empty() {
+                rows.push(std::mem::take(&mut cur));
+                cur_w = 0;
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+                cur_w += 1;
+            }
+            cur.push_str(&piece);
+            cur_w += w;
+        }
+    }
+    if !cur.is_empty() {
+        rows.push(cur);
+    }
+    rows
 }

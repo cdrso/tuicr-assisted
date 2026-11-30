@@ -444,6 +444,7 @@ impl App {
             }
             AnnotatedLine::RemoteThreadLine { .. }
             | AnnotatedLine::Spacing
+            | AnnotatedLine::GuideChunkHeader { .. } // guide:
             | AnnotatedLine::ReviewedBanner { .. } => None,
         }
     }

@@ -1256,6 +1256,7 @@ impl App {
                 }
 
                 // Hunk header + diff lines
+                content_lines += self.guide_header_row_count(file_idx, hunk_idx); // guide:
                 content_lines += 1; // Hunk header
                 if self.should_collapse_hunk(file_idx, hunk_idx) {
                     continue;

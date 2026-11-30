@@ -83,6 +83,9 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
         | AnnotatedLine::LineComment { .. }
         | AnnotatedLine::IssueComment { .. } => 1,
 
+        // guide: pre-wrapped by `App::guide_header_rows`, one row each.
+        AnnotatedLine::GuideChunkHeader { .. } => 1,
+
         AnnotatedLine::SideBySideLine {
             file_idx,
             hunk_idx,
@@ -251,6 +254,21 @@ fn full_row_text(app: &App, idx: usize, annotation: &AnnotatedLine) -> String {
             ),
             None => indicator_spaced.to_string(),
         },
+
+        // guide: the same pre-wrapped text the renderer draws.
+        AnnotatedLine::GuideChunkHeader {
+            file_idx,
+            hunk_idx,
+            row,
+        } => {
+            let text = app
+                .guide_header_rows(*file_idx, *hunk_idx, app.diff_state.viewport_width)
+                .into_iter()
+                .nth(*row)
+                .map(|r| r.text)
+                .unwrap_or_default();
+            format!("{indicator_spaced}{text}")
+        }
 
         AnnotatedLine::HunkHeader { file_idx, hunk_idx } => {
             let text = app

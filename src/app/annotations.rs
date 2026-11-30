@@ -331,6 +331,14 @@ impl App {
                         }
                     }
 
+                    // guide: chunk header rows above the hunk header
+                    for row in 0..self.guide_header_row_count(file_idx, hunk_idx) {
+                        self.line_annotations.push(AnnotatedLine::GuideChunkHeader {
+                            file_idx,
+                            hunk_idx,
+                            row,
+                        });
+                    }
                     // Hunk header
                     self.line_annotations
                         .push(AnnotatedLine::HunkHeader { file_idx, hunk_idx });

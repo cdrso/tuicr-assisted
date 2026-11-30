@@ -319,6 +319,12 @@ pub enum AnnotatedLine {
     HiddenLines { gap_id: GapId, count: usize },
     /// Expanded context line (muted text)
     ExpandedContext { gap_id: GapId, line_idx: usize },
+    /// One row of a guide chunk header block above a stop's hunk header (`GuideHeaderRow`). // guide:
+    GuideChunkHeader {
+        file_idx: usize,
+        hunk_idx: usize,
+        row: usize,
+    },
     /// Hunk header (@@...@@)
     HunkHeader { file_idx: usize, hunk_idx: usize },
     /// Actual diff line with line numbers
@@ -483,6 +489,7 @@ pub fn annotation_file_idx(annotation: &AnnotatedLine) -> Option<usize> {
         AnnotatedLine::FileHeader { file_idx }
         | AnnotatedLine::ReviewedBanner { file_idx }
         | AnnotatedLine::FileComment { file_idx, .. }
+        | AnnotatedLine::GuideChunkHeader { file_idx, .. } // guide:
         | AnnotatedLine::HunkHeader { file_idx, .. }
         | AnnotatedLine::DiffLine { file_idx, .. }
         | AnnotatedLine::SideBySideLine { file_idx, .. }
@@ -566,6 +573,7 @@ fn is_decoration(annotation: &AnnotatedLine) -> bool {
     matches!(
         annotation,
         AnnotatedLine::Spacing
+            | AnnotatedLine::GuideChunkHeader { .. } // guide:
             | AnnotatedLine::FileHeader { .. }
             | AnnotatedLine::ReviewedBanner { .. }
     )

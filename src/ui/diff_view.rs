@@ -1786,6 +1786,23 @@ pub(super) fn append_gap_and_hunk_header<'a>(
         );
     }
 
+    // guide: chunk header rows, directly above the hunk header (before the collapse decision).
+    for row in app.guide_header_rows(file_idx, hunk_idx, app.diff_state.viewport_width) {
+        let style = if row.is_title {
+            styles::guide_risk_style(&app.theme, row.risk.as_ref())
+        } else {
+            styles::guide_note_style(&app.theme)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                cursor_indicator_spaced(*line_idx, current_line_idx),
+                styles::current_line_indicator_style(&app.theme),
+            ),
+            Span::styled(row.text, style),
+        ]));
+        *line_idx += 1;
+    }
+
     let is_hunk_reviewed = app.is_hunk_reviewed(file_idx, hunk_idx);
     let (hunk_header_text, hunk_header_style) =
         hunk_header_text_and_style(&app.theme, hunk, is_hunk_reviewed);

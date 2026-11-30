@@ -367,3 +367,20 @@ mod tests {
         );
     }
 }
+
+/// Chunk header title colour by risk level (derived from existing slots; letters carry the meaning too). // guide:
+pub fn guide_risk_style(theme: &Theme, level: Option<&crate::guide::model::Level>) -> Style {
+    use crate::guide::model::Level;
+    let fg = match level {
+        Some(Level::High) => theme.comment_issue,
+        Some(Level::Medium) => theme.message_warning_fg,
+        Some(Level::Low) => theme.reviewed,
+        None => theme.fg_dim,
+    };
+    Style::default().fg(fg)
+}
+
+/// Rationale rows under a chunk header title. // guide:
+pub fn guide_note_style(theme: &Theme) -> Style {
+    Style::default().fg(theme.fg_dim)
+}
