@@ -606,6 +606,10 @@ pub fn handle_global_key(app: &mut App, key: KeyEvent) -> bool {
 /// (PR filter, file-tree prompt, theme/file picker filter) owns the keys first,
 /// whatever panel has focus; the file tree has its own map otherwise.
 pub fn map_normal_path_key(app: &App, key: KeyEvent) -> Action {
+    // guide: `>` / `<`, bound only while a guide is loaded
+    if let Some(action) = crate::input::guide_keys::map_guide_normal_key(app, key) {
+        return action;
+    }
     if app.input_mode == InputMode::CommitSelect && app.pr_filter_editing() {
         map_target_filter_mode(key)
     } else if app.input_mode == InputMode::Normal && app.file_tree_prompt_editing() {
@@ -2496,6 +2500,7 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         Action::PrevFile => app.prev_file(),
         Action::NextHunk => app.next_hunk(),
         Action::PrevHunk => app.prev_hunk(),
+        Action::Guide(a) => app.handle_guide_action(a), // guide:
         Action::NextComment => app.next_comment(),
         Action::PrevComment => app.prev_comment(),
         Action::ToggleReviewed => app.toggle_reviewed(),

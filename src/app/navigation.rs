@@ -386,7 +386,8 @@ impl App {
     /// to `hunk_jump_align`. `Top` and `Center` reuse the existing `zt`/`zz`
     /// helpers, so both honour the `scroll_offset` margin and the end-of-diff
     /// clamping.
-    fn align_after_jump(&mut self) {
+    pub(in crate::app) fn align_after_jump(&mut self) {
+        // guide: used by the tour jump
         match self.hunk_jump_align {
             HunkJumpAlign::Visible => self.ensure_cursor_visible(),
             HunkJumpAlign::Top => self.cursor_to_top(),

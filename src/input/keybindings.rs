@@ -2,8 +2,17 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::InputMode;
 
+/// Review-guide tour actions (`>` / `<`); bound only while a guide is loaded. // guide:
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideAction {
+    NextStop,
+    PrevStop,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// Review-guide action; see `input::guide_keys`. // guide:
+    Guide(GuideAction),
     // Navigation
     CursorDown(usize),
     CursorUp(usize),

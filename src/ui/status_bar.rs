@@ -404,6 +404,7 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                 ),
             }
         };
+        let hints = crate::input::guide_keys::with_guide_hint(app, hints); // guide:
         let hints_span = Span::styled(hints, Style::default().fg(theme.fg_secondary));
 
         let mut spans = vec![mode_span, hints_span];

@@ -18,7 +18,7 @@ Inside tuicr:
 | Command | Effect |
 |---|---|
 | `:guide` | Show the guide status as a message |
-| `:guide load <path>` | Load the guide at `<path>`, replacing the current one |
+| `:guide load <path>` | Load the guide at `<path>`; a successful load replaces the current guide, a failed load keeps it |
 | `:guide reload` | Re-read the guide file now |
 | `:guide off` | Hide all guide decorations (the plain diff, as if no guide were loaded) |
 | `:guide on` | Show them again |
@@ -27,10 +27,14 @@ The header carries a status segment while a guide path is set:
 
 | Segment | Meaning |
 |---|---|
-| `guide · 3 chunks` | Loaded; 3 chunks |
-| `guide · 3 chunks · 1 unanchored` | Loaded; 1 guide item no longer matches the diff |
+| `guide C1 2/3 · H · 0/3 approved` | The cursor is on stop 2 of 3 of chunk C1, which has high risk (`H`, `M`, `L`, or `?` when the guide gives none); 0 of 3 chunks are approved |
+| `guide · not in a chunk · 0/3 approved` | The cursor is not on a stop of the tour |
+| `guide — 1/6 · ? · 0/3 approved` | The cursor is in the implicit "Not in any chunk" chunk, shown as `—` |
+| `… · 1 unanchored` | Appended when 1 guide item no longer matches the diff |
 | `guide off` | Decorations hidden with `:guide off` |
 | `guide error` | The file could not be loaded and no earlier guide is kept |
+
+A chunk counts as approved when all of its anchored hunks are reviewed in this session.
 
 Nothing is shown when you did not pass `--guide`.
 
@@ -50,6 +54,26 @@ items whose lines changed since the guide was made are listed as unanchored (`te
 
 A missing file, invalid JSON, an unsupported `guide_version`, or a schema error never stops tuicr and never changes
 its exit code. The problem shows as the message `guide: <error>`, and the status segment reads `guide error`.
+
+## The tour
+
+While a guide is loaded, two keys walk it. They do not exist without a guide.
+
+| Key | Action |
+|---|---|
+| `>` | Go to the next stop of the tour |
+| `<` | Go to the previous stop |
+
+The tour is the chunks' stops in guide order, then the implicit "Not in any chunk" chunk. A stop is a hunk (or a
+whole file, for a binary or hunk-less file); `>` and `<` put the cursor on its hunk header, honouring
+`hunk_jump_align`, and cross files, including in single-file view. Collapsed or reviewed targets are opened first.
+`>` goes to the stop after the one under the cursor; if the cursor is not on a stop (you scrolled away), it
+continues from the last stop the tour reached (the bookmark); with no bookmark, it goes to the first stop. `<`
+mirrors this. A hunk that belongs to several chunks counts as its occurrence at or after the bookmark.
+
+There is no wrap-around: at the end the message is `end of tour · N/M chunks approved`, at the start
+`start of tour`. A stop in a file hidden by a filter is skipped with `skipped <path> (hidden by a filter)`.
+While a guide is loaded the hint line leads with `> next stop`.
 
 ## Format, version 1
 

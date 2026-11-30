@@ -164,7 +164,10 @@ fn load_valid_guide_sets_status() {
     write(&path, &two_chunks());
     app.load_guide(path);
     assert!(app.guide_loaded());
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 2 chunks"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
 }
 
 #[test]
@@ -199,7 +202,10 @@ fn reload_keeps_previous_guide_on_parse_error() {
     app.load_guide(path.clone());
     write(&path, &two_chunks()[..20]);
     app.reload_guide();
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 2 chunks"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
     assert!(
         message(&app).starts_with("guide: reload failed: "),
         "{}",
@@ -208,7 +214,10 @@ fn reload_keeps_previous_guide_on_parse_error() {
     // The next good write loads.
     write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
     app.reload_guide();
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 1 chunk"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
 }
 
 #[test]
@@ -224,7 +233,10 @@ fn poll_detects_rewritten_file() {
     write(&path, &two_chunks());
     assert!(app.guide_file_changed());
     assert!(app.reload_guide_if_changed());
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 2 chunks"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
     assert!(!app.guide_file_changed());
 }
 
@@ -240,7 +252,10 @@ fn poll_guide_changes_honours_the_watch_interval() {
     assert!(!app.poll_guide_changes(), "disabled watch must not poll");
     app.review_watch_interval = Some(std::time::Duration::from_millis(1));
     assert!(app.poll_guide_changes());
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 2 chunks"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
 }
 
 #[test]
@@ -284,7 +299,7 @@ fn reanchor_after_diff_reload_updates_stops() {
     assert_eq!(unanchored.len(), 1);
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · 2 chunks · 1 unanchored")
+        Some("guide · not in a chunk · 0/2 approved · 1 unanchored")
     );
 }
 
@@ -332,7 +347,10 @@ fn guide_off_and_on_toggle_decorations() {
     assert!(app.guide_loaded(), "off keeps the guide, only hides it");
     app.run_guide_command("on");
     assert!(app.guide.decorations);
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 2 chunks"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
 }
 
 #[test]
@@ -342,10 +360,17 @@ fn guide_load_and_reload_commands() {
     let path = dir.path().join("guide.json");
     write(&path, &two_chunks());
     app.run_guide_command(&format!("load {}", path.display()));
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 2 chunks"));
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
     write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
     app.run_guide_command("reload");
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide · 1 chunk"));
+    // b's hunk is now outside every chunk: the implicit chunk makes it 2.
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
 }
 
 #[test]
@@ -356,7 +381,7 @@ fn bare_guide_command_shows_status_text() {
     write(&path, &two_chunks());
     app.load_guide(path);
     app.run_guide_command("");
-    assert_eq!(message(&app), "guide · 2 chunks");
+    assert_eq!(message(&app), "guide · not in a chunk · 0/2 approved");
 }
 
 #[test]
@@ -393,8 +418,294 @@ fn header_shows_guide_status_only_with_a_guide() {
     write(&path, &two_chunks());
     app.load_guide(path);
     assert!(
-        render(&app).contains("guide · 2 chunks"),
+        render(&app).contains("guide · not in a chunk · 0/2 approved"),
         "{}",
         render(&app)
+    );
+}
+
+// ---- T4: tour navigation (`>` / `<`), bookmark, status segment, hint line ----
+
+use crate::input::{Action, GuideAction, guide_keys::map_guide_normal_key};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+fn load_two(app: &mut App) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(&path, &two_chunks());
+    app.load_guide(path);
+    dir
+}
+
+/// (file_idx, hunk_idx) when the cursor is on a hunk header.
+fn cursor_hunk(app: &App) -> Option<(usize, usize)> {
+    match app.line_annotations.get(app.diff_state.cursor_line)? {
+        AnnotatedLine::HunkHeader { file_idx, hunk_idx } => Some((*file_idx, *hunk_idx)),
+        _ => None,
+    }
+}
+
+fn key(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT)
+}
+
+#[test]
+fn next_stop_from_top_goes_to_first_stop() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)));
+    assert_eq!(app.guide.tour_pos, Some(0));
+}
+
+#[test]
+fn next_stop_crosses_files_in_guide_order() {
+    let (mut app, _) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    // Guide order is b before a, the opposite of diff order.
+    write(
+        &path,
+        &guide_json(&[
+            chunk("C1", "src/b.rs", "let y = 1;"),
+            chunk("C2", "src/a.rs", "let x = 1;"),
+        ]),
+    );
+    app.load_guide(path);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)));
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)));
+}
+
+#[test]
+fn prev_stop_at_first_stop_shows_start_message() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.guide_next_stop();
+    app.guide_prev_stop();
+    assert_eq!(message(&app), "start of tour");
+    assert_eq!(cursor_hunk(&app), Some((0, 0)), "cursor stays put");
+}
+
+#[test]
+fn next_stop_at_end_shows_end_of_tour_without_wrapping() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.guide_next_stop();
+    app.guide_next_stop();
+    app.guide_next_stop();
+    assert_eq!(message(&app), "end of tour · 0/2 chunks approved");
+    assert_eq!(cursor_hunk(&app), Some((1, 0)), "no wrap-around");
+    assert_eq!(app.guide.tour_pos, Some(1));
+}
+
+#[test]
+fn stop_in_filtered_file_is_skipped_with_message() {
+    let (mut app, _) = app_with(vec![
+        file("src/a.rs", "    let x = 1;"),
+        file("src/b.rs", "    let y = 1;"),
+        file("src/c.rs", "    let z = 1;"),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(
+        &path,
+        &guide_json(&[
+            chunk("C1", "src/a.rs", "let x = 1;"),
+            chunk("C2", "src/b.rs", "let y = 1;"),
+            chunk("C3", "src/c.rs", "let z = 1;"),
+        ]),
+    );
+    app.load_guide(path);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)));
+    app.begin_file_tree_prompt(FileTreePrompt::Exclude);
+    app.file_tree_prompt_insert_str("src/b");
+    app.commit_file_tree_prompt();
+    assert!(!app.file_idx_passes_filter(1));
+    app.guide_next_stop();
+    assert_eq!(
+        cursor_hunk(&app),
+        Some((2, 0)),
+        "lands on the next visible stop"
+    );
+    assert_eq!(message(&app), "skipped src/b.rs (hidden by a filter)");
+    assert_eq!(app.guide.tour_pos, Some(2));
+}
+
+#[test]
+fn next_stop_in_single_file_view_switches_file() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.toggle_single_file_view();
+    app.guide_next_stop();
+    assert_eq!(app.diff_state.current_file_idx, 1);
+    assert_eq!(cursor_hunk(&app), Some((1, 0)));
+    app.guide_prev_stop();
+    assert_eq!(app.diff_state.current_file_idx, 0);
+    assert_eq!(cursor_hunk(&app), Some((0, 0)));
+}
+
+#[test]
+fn next_stop_reveals_reviewed_hunk() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    let key = app.diff_files[1].hunk_review_key(0).unwrap();
+    let path = app.diff_files[1].display_path().clone();
+    app.session
+        .get_file_mut(&path)
+        .unwrap()
+        .reviewed_hunks
+        .insert(key);
+    app.rebuild_annotations();
+    assert!(app.should_collapse_hunk(1, 0));
+    app.guide_next_stop();
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)));
+    assert!(!app.should_collapse_hunk(1, 0), "target hunk is revealed");
+}
+
+#[test]
+fn guide_keys_unbound_without_guide() {
+    let (mut app, _) = app();
+    assert_eq!(map_guide_normal_key(&app, key('>')), None);
+    assert_eq!(map_guide_normal_key(&app, key('<')), None);
+    let _dir = load_two(&mut app);
+    assert_eq!(
+        map_guide_normal_key(&app, key('>')),
+        Some(Action::Guide(GuideAction::NextStop))
+    );
+    assert_eq!(
+        map_guide_normal_key(&app, key('<')),
+        Some(Action::Guide(GuideAction::PrevStop))
+    );
+    assert_eq!(map_guide_normal_key(&app, key('x')), None);
+}
+
+#[test]
+fn status_shows_chunk_stop_and_risk() {
+    let (mut app, _) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(
+        &path,
+        r#"{"guide_version":1,"chunks":[
+          {"id":"C1","title":"T","risk":{"level":"high","source":"judge"},
+           "ranges":[{"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"}]},
+          {"id":"C2","title":"U",
+           "ranges":[{"file":"src/b.rs","side":"new","start":2,"end":2,"anchor_text":"let y = 1;"}]}]}"#,
+    );
+    app.load_guide(path);
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
+    app.guide_next_stop();
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide C1 1/1 · H · 0/2 approved")
+    );
+    app.guide_next_stop();
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide C2 1/1 · ? · 0/2 approved")
+    );
+    assert_eq!(app.guide_current_chunk(), Some(1));
+}
+
+#[test]
+fn status_names_implicit_chunk_with_dash() {
+    let (mut app, _) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
+    app.load_guide(path);
+    app.guide_next_stop();
+    app.guide_next_stop();
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide — 1/1 · ? · 0/2 approved")
+    );
+}
+
+#[test]
+fn next_stop_from_a_stop_under_cursor_goes_to_the_following_stop() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    // No bookmark yet, but the cursor sits on the first stop.
+    let header = app.hunk_header_line(0, 0).unwrap();
+    app.move_cursor_to_annotation(header);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)));
+}
+
+#[test]
+fn next_stop_after_manual_scroll_continues_from_bookmark() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.guide_next_stop();
+    app.guide_next_stop();
+    app.move_cursor_to_annotation(0); // a's file header: not a stop
+    assert_eq!(cursor_hunk(&app), None);
+    app.guide_next_stop();
+    assert_eq!(
+        message(&app),
+        "end of tour · 0/2 chunks approved",
+        "continues after the bookmark, does not restart"
+    );
+    app.guide_prev_stop();
+    assert_eq!(
+        cursor_hunk(&app),
+        Some((0, 0)),
+        "`<` mirrors from the bookmark"
+    );
+}
+
+#[test]
+fn hint_line_shows_next_stop_only_with_guide() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let (mut app, _) = app();
+    let render = |app: &App| -> String {
+        let mut terminal = Terminal::new(TestBackend::new(200, 1)).unwrap();
+        terminal
+            .draw(|f| crate::ui::status_bar::render_status_bar(f, app, f.area()))
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    };
+    app.message = None;
+    assert!(!render(&app).contains("> next stop"));
+    let _dir = load_two(&mut app);
+    app.message = None;
+    assert!(render(&app).contains("> next stop"), "{}", render(&app));
+}
+
+#[test]
+fn failed_guide_load_keeps_current_guide() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    let before_path = app.guide.path.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("bad.json");
+    write(&bad, "{ not json");
+    app.load_guide(bad);
+    assert!(
+        app.guide_loaded(),
+        "the previous guide survives a failed load"
+    );
+    assert_eq!(app.guide.path, before_path, "and so does its watched path");
+    assert!(message(&app).starts_with("guide: "), "{}", message(&app));
+    app.load_guide(dir.path().join("missing.json"));
+    assert!(app.guide_loaded());
+    assert!(
+        app.guide_status_text().unwrap().contains("0/2 approved"),
+        "{:?}",
+        app.guide_status_text()
     );
 }

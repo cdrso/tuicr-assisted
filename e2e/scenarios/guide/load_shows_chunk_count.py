@@ -31,6 +31,6 @@ def main(s: Scenario) -> None:
     path = s.dir / "guide.json"
     write_guide(path, [MAIN, README])
     tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
-    tui.wait_for("guide · 2 chunks")
+    tui.wait_for("guide · not in a chunk · 0/3 approved")  # C1, C2 and the implicit chunk
     tui.wait_for("Files · 0/8")
     tui.quit()

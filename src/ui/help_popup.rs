@@ -1197,6 +1197,14 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         ]),
     ];
 
+    // guide: the review-guide keys, listed only while a guide is loaded, before the Commands header.
+    let mut help_text = help_text;
+    if app.guide_loaded()
+        && let Some(at) = help_text.iter().position(|l| l.to_string() == "Commands")
+    {
+        help_text.splice(at..at, crate::input::guide_keys::guide_help_lines());
+    }
+
     // Update help state with total lines and viewport height
     let total_lines = help_text.len();
     let viewport_height = inner.height as usize;
