@@ -33,6 +33,7 @@ pub fn map_guide_normal_key(app: &App, key: KeyEvent) -> Option<Action> {
         KeyCode::Char('a') => Some(Action::Guide(GuideAction::Approve)),
         KeyCode::Char('f') => Some(Action::Guide(GuideAction::NextFinding)),
         KeyCode::Char('F') => Some(Action::Guide(GuideAction::PrevFinding)),
+        KeyCode::Char('p') => Some(Action::Guide(GuideAction::Promote)),
         _ => None,
     }
 }
@@ -53,6 +54,7 @@ pub fn map_guide_panel_key(key: KeyEvent, leader: char) -> Option<Action> {
         KeyCode::PageDown => Action::Guide(GuideAction::PanelScrollDown),
         KeyCode::PageUp => Action::Guide(GuideAction::PanelScrollUp),
         KeyCode::Char('>') if !ctrl => Action::Guide(GuideAction::NextStop),
+        KeyCode::Char('?') if !ctrl => Action::Guide(GuideAction::PanelHelp),
         KeyCode::Char(c) if !ctrl && c == leader => Action::PendingLeaderCommand,
         _ => return None,
     })
@@ -90,7 +92,9 @@ pub fn guide_help_lines() -> Vec<Line<'static>> {
         Line::from("  f / F      Next / previous finding in the diff"),
         Line::from("  a          Approve the current chunk (again to unapprove)"),
         Line::from("  ;g         Open / close the Guide panel (j/k, Enter, > tour, Esc)"),
+        Line::from("  p          Copy the finding at the cursor into a comment"),
         Line::from("  :guide findings  Hide / show the finding rows under their lines"),
+        Line::from("  ? in the Guide panel, :guide help   how guided review works"),
         Line::from(""),
     ]
 }

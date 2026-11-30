@@ -12,7 +12,7 @@ use ratatui::{
 use crate::app::{App, PanelTarget};
 use crate::ui::styles;
 
-const FOOTER: &str = "j/k move \u{b7} Enter go/expand \u{b7} > continue tour \u{b7} Esc close";
+const FOOTER: &str = "j/k move \u{b7} Enter go/expand \u{b7} > continue tour \u{b7} Esc close \u{b7} ? how this works";
 
 pub fn render_guide_panel(frame: &mut Frame, app: &mut App, area: Rect) {
     let (left, right) = app.guide_panel_title(area.width.saturating_sub(2) as usize);
@@ -107,7 +107,9 @@ pub fn render_guide_panel(frame: &mut Frame, app: &mut App, area: Rect) {
                 ]);
             }
             let is_heading = row.target.is_none()
-                && (text.starts_with("  Tour") || text.starts_with("Not checked"));
+                && (text.starts_with("  Tour")
+                    || text.starts_with("Not checked")
+                    || crate::app::HELP_HEADINGS.contains(&text.as_str()));
             if is_heading {
                 Line::from(Span::styled(text, dim.add_modifier(Modifier::BOLD)))
             } else if row.target.is_none() && text.starts_with(' ') {

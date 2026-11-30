@@ -23,6 +23,7 @@ Inside tuicr:
 | `:guide off` | Hide all guide decorations and turn the guide keys (`>` `<` `a` `;g`) off too (the plain diff, as if no guide were loaded) |
 | `:guide on` | Show them again |
 | `:guide findings` | Hide / show the finding rows under their diff lines (shown by default; see [Findings in the diff](#findings-in-the-diff)) |
+| `:guide help` | Open the Guide panel with the "How this works" section expanded (see [How this works](#how-this-works)) |
 
 The header carries a status segment while a guide path is set:
 
@@ -93,8 +94,16 @@ before you read any code. It opens by itself on the first successful load in a t
 - Keys: `j`/`k` move between rows you can act on; `Ctrl-d`/`Ctrl-u` and the mouse wheel scroll. `Enter` on a chunk
   closes the panel and goes to the chunk's first unreviewed stop (its first stop when all are reviewed), as `>` would,
   and sets the tour bookmark. `Enter` on a finding closes the panel and puts the cursor on the finding's line.
-  `>` closes the panel and continues the tour.
+  `>` closes the panel and continues the tour. `?` expands or collapses [How this works](#how-this-works).
 - Everything shown is the guide's own content, model opinions rather than verdicts; nothing here is computed by tuicr.
+
+### How this works
+
+The first section of the panel is `▸ How this works  ?`, collapsed to one row. It explains the approach (trust
+calibration, from the paper Trust-Calibrated Code Review), where the guide comes from, how to read risk and findings,
+the suggested workflow and the keys. The text is fixed and does not come from the guide file. `Enter` on the row
+expands it. `?` in the panel expands it, selects it and scrolls it to the top; `?` again collapses it. `:guide help`
+opens the panel from the diff view and does the same.
 
 ## The tour
 
@@ -106,6 +115,8 @@ While a guide is loaded, these keys walk it. They do not exist without a guide.
 | `<` | Go to the previous stop |
 | `a` | Approve the current chunk (see Approving below) |
 | `f` / `F` | Go to the next / previous finding in the diff (see [Findings in the diff](#findings-in-the-diff)) |
+| `p` | Copy the finding at the cursor into your own comment (see [Findings in the diff](#findings-in-the-diff)) |
+| `?` in the Guide panel | Expand / collapse [How this works](#how-this-works) (also `:guide help`) |
 
 The tour is the chunks' stops in guide order, then the implicit "Not in any chunk" chunk. A stop is a hunk (or a
 whole file, for a binary or hunk-less file); `>` and `<` put the cursor on its hunk header, honouring
@@ -162,6 +173,10 @@ Each AI review finding that is anchored to a diff line shows as read-only rows d
   no anchored finding, `no findings in the diff`. Like the other guide keys they exist only while a guide is loaded
   and shown.
 - The rows are read-only and never reach the export.
+- `p` on a finding row, or on the line a finding is anchored to (several: the first), opens the normal comment editor
+  where `c` on that line would, pre-filled with `<title> — <failure scenario>` (the body when there is no scenario).
+  Edit it freely; saving creates an ordinary comment of your own, which is the only way a finding reaches the export.
+  `Esc` cancels and creates nothing. Elsewhere `p` warns `no finding here`.
 
 ## Approving a chunk
 

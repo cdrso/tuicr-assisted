@@ -24,6 +24,8 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `<` / `>` | Previous / next review-guide tour stop; bound only while a guide is loaded and shown (not after `:guide off`), see [GUIDE.md](GUIDE.md) |
 | `<leader>g` | Open / close the Guide panel (only while a guide is loaded and shown); keys inside: `j`/`k` move, `Enter` go/expand, `>` continue the tour, `Ctrl-d`/`Ctrl-u` scroll, `Esc`/`q` close; see [GUIDE.md](GUIDE.md) |
 | `f` / `F` | Next / previous review-guide finding in the diff (`last finding` / `first finding` at the ends); same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
+| `p` | Copy the review-guide finding at the cursor (on its rows or its line) into a pre-filled comment of your own; `no finding here` elsewhere; same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
+| `?` in the Guide panel | Expand / collapse the "How this works" section, see [GUIDE.md](GUIDE.md) |
 | `a` | Approve the current guide chunk (marks all its hunks reviewed; again to unapprove); same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
 | `m` / `M` | Jump to next / previous comment |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
@@ -304,8 +306,9 @@ In command mode,
 | `:guide` | Toggle the Guide panel; see [GUIDE.md](GUIDE.md) |
 | `:guide load <path>` | Load the review guide at `<path>`; a successful load replaces the current guide, a failed load keeps it |
 | `:guide reload` | Re-read the guide file now; a failed reload keeps the previous guide |
+| `:guide help` | Open the Guide panel with "How this works" expanded |
 | `:guide findings` | Hide / show the finding rows under their diff lines (default shown) |
-| `:guide off` / `:guide on` | Hide / show every guide decoration and the guide keys (`>` `<` `a` `f` `F` `<leader>g`); the plain diff is never affected |
+| `:guide off` / `:guide on` | Hide / show every guide decoration and the guide keys (`>` `<` `a` `f` `F` `p` `<leader>g`); the plain diff is never affected |
 | `:focus` (`:f`) | Toggle single-file view |
 | `:stage` | Stage reviewed files (unstaged diffs only) |
 | `:vim` (`:set vim!`) / `:novim` (`:set novim`) / `:set vim` | Toggle / disable / enable vim modal editing in the comment box (overrides `comment_vim`) |

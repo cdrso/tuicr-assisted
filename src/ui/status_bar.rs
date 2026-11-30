@@ -382,7 +382,7 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                     Cow::Borrowed("   j/k select · dd delete · ↵ jump · q/esc close")
                 }
                 InputMode::Guide => Cow::Borrowed(
-                    "   j/k move \u{00b7} \u{21b5} go/expand \u{00b7} > tour \u{00b7} esc close", // guide:
+                    "   j/k move \u{00b7} \u{21b5} go/expand \u{00b7} > tour \u{00b7} esc close \u{00b7} ? how this works", // guide:
                 ),
                 InputMode::Confirm => Cow::Borrowed("   y yes \u{00b7} n no"),
                 InputMode::CommitSelect => Cow::Borrowed(

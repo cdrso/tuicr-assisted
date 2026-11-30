@@ -58,6 +58,8 @@ pub enum PanelSection {
     Walkthrough,
     Claims,
     Unanchored,
+    /// The fixed "How this works" help; first section of the panel.
+    Help,
 }
 
 /// One row of the Guide panel, already fitted to the panel width.
@@ -778,7 +780,78 @@ impl App {
             crate::input::GuideAction::PanelEnter => self.guide_panel_enter(),
             crate::input::GuideAction::PanelScrollDown => self.guide_panel_scroll(true, None),
             crate::input::GuideAction::PanelScrollUp => self.guide_panel_scroll(false, None),
+            crate::input::GuideAction::Promote => self.guide_promote_finding(),
+            crate::input::GuideAction::PanelHelp => self.guide_panel_help(false),
         }
+    }
+
+    /// Position in `anchored.findings` of the finding the cursor is on: one of its rows, or its anchored diff
+    /// line (several on one line: the first).
+    fn guide_finding_at_cursor(&self) -> Option<usize> {
+        use crate::guide::model::Side;
+        let loaded = self.guide.loaded.as_ref()?;
+        match self.line_annotations.get(self.diff_state.cursor_line)? {
+            AnnotatedLine::GuideFinding { finding_pos, .. } => Some(*finding_pos),
+            AnnotatedLine::DiffLine { file_idx, .. }
+            | AnnotatedLine::SideBySideLine { file_idx, .. } => {
+                let (line, side) = self.get_line_at_cursor()?;
+                let file = self.diff_files.get(*file_idx)?;
+                loaded.anchored.findings.iter().position(|af| {
+                    af.path == *file.display_path()
+                        && loaded.guide.findings.get(af.finding_idx).is_some_and(|f| {
+                            f.line == line
+                                && match f.side {
+                                    Side::New => side == LineSide::New,
+                                    Side::Old => side == LineSide::Old,
+                                }
+                        })
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// `p`: open the normal comment editor where `c` on the finding's line would, pre-filled with the finding.
+    /// The reviewer edits it and saves an ordinary comment of their own (P6); nothing is saved here.
+    fn guide_promote_finding(&mut self) {
+        use crate::guide::model::Side;
+        let Some((text, line, side, path)) = self.guide_finding_at_cursor().and_then(|pos| {
+            let loaded = self.guide.loaded.as_ref()?;
+            let af = loaded.anchored.findings.get(pos)?;
+            let f = loaded.guide.findings.get(af.finding_idx)?;
+            let detail = if f.failure_scenario.trim().is_empty() {
+                f.body.trim()
+            } else {
+                f.failure_scenario.trim()
+            };
+            let title = f.title.trim();
+            let text = match (title.is_empty(), detail.is_empty()) {
+                (_, true) => title.to_string(),
+                (true, false) => detail.to_string(),
+                (false, false) => format!("{title} \u{2014} {detail}"),
+            };
+            let side = match f.side {
+                Side::New => LineSide::New,
+                Side::Old => LineSide::Old,
+            };
+            Some((text, f.line, side, af.path.clone()))
+        }) else {
+            self.set_warning("no finding here");
+            return;
+        };
+        let Some(file_idx) = self
+            .diff_files
+            .iter()
+            .position(|d| d.display_path() == &path)
+        else {
+            self.set_warning("no finding here");
+            return;
+        };
+        self.enter_comment_mode(false, Some((line, side)));
+        // The saved comment goes to the finding's file, as with `visual.rs::enter_comment_from_visual`.
+        self.diff_state.current_file_idx = file_idx;
+        self.comment_buffer = text;
+        self.comment_cursor = self.comment_buffer.len();
     }
 
     /// `f` / `F`: the next / previous anchored finding in diff order, landed on like a tour stop.
@@ -1180,6 +1253,15 @@ impl App {
             ("off", "") => self.set_guide_decorations(false),
             ("on", "") => self.set_guide_decorations(true),
             ("findings", "") => self.toggle_guide_findings(),
+            ("help", "") => {
+                // Like bare `:guide`: open the panel (the same warning without a guide), then show the help.
+                if self.input_mode != InputMode::Guide {
+                    self.toggle_guide_panel();
+                }
+                if self.input_mode == InputMode::Guide {
+                    self.guide_panel_help(true);
+                }
+            }
             _ => self.set_warning(format!("unknown :guide command: {args}")),
         }
     }
@@ -1253,6 +1335,74 @@ impl App {
 const PANEL_LABEL_W: usize = 10;
 const PANEL_RISK_W: usize = 12;
 const PANEL_HUNKS_W: usize = 8;
+
+/// One line of the fixed "How this works" copy (SPEC A4). Not read from the guide file.
+enum HelpLine {
+    /// Section label (`HELP_HEADINGS`).
+    Heading(&'static str),
+    /// Flowed paragraph, indented two columns.
+    Para(&'static str),
+    /// `label` in a fixed column, then wrapped text; `<leader>` in a label is the configured leader key.
+    Row(&'static str, &'static str, usize),
+}
+
+/// The help section labels; the panel renderer styles a row with exactly one of these as a section label.
+pub const HELP_HEADINGS: [&str; 5] = [
+    "Why a guide",
+    "Where the guide comes from",
+    "Reading it",
+    "Workflow",
+    "Keys",
+];
+
+const HELP_COPY: &[HelpLine] = &[
+    HelpLine::Heading("Why a guide"),
+    HelpLine::Para(
+        "A change written by an AI agent shows every line with the same confidence, and asking the agent afterwards which parts it was unsure about is unreliable. A guide points your review effort at the parts most likely to be wrong, and says why. The approach is trust calibration, from the paper Trust-Calibrated Code Review (Lund University and JetBrains Research, 2026).",
+    ),
+    HelpLine::Heading("Where the guide comes from"),
+    HelpLine::Para(
+        "tuicr only displays the guide; it never runs a model. A coding agent writes it with the tuicr-guide skill, and any other tool can write the format (docs/GUIDE.md). The agent that made the change may add the task, a summary, a walkthrough and claims about its work. A separate AI review, which never saw that conversation, splits the diff into chunks, rates each chunk's risk with reasons, lists findings and checks the claims.",
+    ),
+    HelpLine::Heading("Reading it"),
+    HelpLine::Row(
+        "Risk",
+        "H high (red) \u{b7} M medium (orange) \u{b7} L low (yellow) \u{b7} ? not assessed",
+        13,
+    ),
+    HelpLine::Row("", "? does not mean low, and L does not mean safe.", 13),
+    HelpLine::Row(
+        "Findings",
+        "\u{25b2} likely a problem \u{b7} \u{25b3} worth a look \u{b7} \u{2713} checked",
+        13,
+    ),
+    HelpLine::Row(
+        "Claims",
+        "the author's account of the change; the AI review tests each one.",
+        13,
+    ),
+    HelpLine::Row(
+        "Not checked",
+        "files the AI review did not examine; read them yourself.",
+        13,
+    ),
+    HelpLine::Para(
+        "Risk and findings are a model's opinion, not a verdict. Only your own comments are exported.",
+    ),
+    HelpLine::Heading("Workflow"),
+    HelpLine::Para(
+        "Read the summary, then walk the chunks in order with > and <. Hunks outside every chunk form the last stop, so nothing in the diff is skipped. Comment with c, copy a finding into your own comment with p, and approve a chunk with a when you are done with it. :wq saves the review.",
+    ),
+    HelpLine::Heading("Keys"),
+    HelpLine::Row("> / <", "next / previous stop", 17),
+    HelpLine::Row("a", "approve the chunk; again to undo", 17),
+    HelpLine::Row("f / F", "next / previous finding", 17),
+    HelpLine::Row("p", "copy the finding into a comment", 17),
+    HelpLine::Row("<leader>g", "open / close this panel", 17),
+    HelpLine::Row(":guide findings", "show / hide finding rows", 17),
+    HelpLine::Row(":guide off / on", "plain diff / guide back", 17),
+    HelpLine::Row(":guide reload", "re-read the guide file", 17),
+];
 
 /// `text` word-wrapped after `prefix` (first row) and `indent` spaces (later rows), at most `max_rows` rows,
 /// the last one ending in `…` when cut. Every row fits `width` cells.
@@ -1389,7 +1539,12 @@ impl App {
             .panel_sel
             .is_some_and(|s| rows.iter().any(|r| r.target == Some(s)));
         if !valid {
-            self.guide.panel_sel = rows.iter().find_map(|r| r.target);
+            // The help row is first, but the panel opens on the tour, not on the help.
+            let help = Some(PanelTarget::Toggle(PanelSection::Help));
+            self.guide.panel_sel = rows
+                .iter()
+                .find_map(|r| r.target.filter(|t| Some(*t) != help))
+                .or(help);
         }
     }
 
@@ -1425,6 +1580,24 @@ impl App {
             (None, _) => 0,
         };
         self.guide.panel_sel = Some(targets[next]);
+        self.guide.panel_follow = true;
+    }
+
+    /// `?` in the panel (and `:guide help`): expand "How this works", select its row and put it at the top; with
+    /// `keep_open` false and the section already open, collapse it instead.
+    fn guide_panel_help(&mut self, keep_open: bool) {
+        let help = PanelSection::Help;
+        let at = self.guide.panel_expanded.iter().position(|s| *s == help);
+        match at {
+            Some(i) if !keep_open => {
+                self.guide.panel_expanded.remove(i);
+            }
+            Some(_) => {}
+            None => self.guide.panel_expanded.push(help),
+        }
+        self.guide.panel_sel = Some(PanelTarget::Toggle(help));
+        // The help row is the first row of the panel.
+        self.guide.panel_scroll = 0;
         self.guide.panel_follow = true;
     }
 
@@ -1612,6 +1785,47 @@ impl App {
                 rows.push(PanelRow { text, target: None });
             }
         };
+        // "How this works": the first section, collapsed to one row by default.
+        let help_open = self.guide.panel_expanded.contains(&PanelSection::Help);
+        rows.push(PanelRow {
+            text: fit_cells(
+                &format!(
+                    "{} How this works  ?",
+                    if help_open { '\u{25be}' } else { '\u{25b8}' }
+                ),
+                w,
+                true,
+            ),
+            target: Some(PanelTarget::Toggle(PanelSection::Help)),
+        });
+        if help_open {
+            for line in HELP_COPY {
+                match line {
+                    HelpLine::Heading(h) => {
+                        if *h != HELP_HEADINGS[0] {
+                            plain(&mut rows, String::new());
+                        }
+                        plain(&mut rows, (*h).to_string());
+                    }
+                    HelpLine::Para(t) => {
+                        for text in wrap_block("  ", 2, t, w, usize::MAX) {
+                            rows.push(PanelRow { text, target: None });
+                        }
+                    }
+                    HelpLine::Row(label, t, col) => {
+                        let label = label.replace("<leader>", &self.leader_key.to_string());
+                        let pad = col.saturating_sub(label.width());
+                        let prefix = format!("  {label}{}", " ".repeat(pad));
+                        for text in wrap_block(&prefix, *col + 2, t, w, usize::MAX) {
+                            rows.push(PanelRow { text, target: None });
+                        }
+                    }
+                }
+            }
+        }
+        if help_open {
+            plain(&mut rows, String::new());
+        }
         if let Some(task) = g.task.as_deref().filter(|t| !t.trim().is_empty()) {
             block(&mut rows, "Task", task);
         }

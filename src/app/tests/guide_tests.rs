@@ -1547,7 +1547,18 @@ fn rows_for_absent_data_are_omitted() {
             "{absent}: {rows:#?}"
         );
     }
-    assert!(rows[0].contains("Tour"), "tour is the first row: {rows:#?}");
+    assert!(
+        rows[0].contains("How this works"),
+        "help is first: {rows:#?}"
+    );
+    assert!(
+        rows[1..]
+            .iter()
+            .find(|r| !r.is_empty())
+            .unwrap()
+            .contains("Tour"),
+        "tour follows the help row: {rows:#?}"
+    );
 }
 
 #[test]
@@ -1716,11 +1727,13 @@ fn j_k_move_between_rows_with_targets() {
     );
     press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.guide.panel_sel, Some(PanelTarget::Chunk(0)));
+    press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Char('k'));
     assert_eq!(
         app.guide.panel_sel,
-        Some(PanelTarget::Chunk(0)),
-        "stops at the first target"
+        Some(PanelTarget::Toggle(PanelSection::Help)),
+        "stops at the first target, the help row"
     );
 }
 
@@ -2441,4 +2454,263 @@ fn f_keys_unbound_without_guide() {
     );
     with.run_guide_command("off");
     assert_eq!(map_guide_normal_key(&with, key('f')), None);
+}
+
+// ---- T11: `p` promotes a finding into the reviewer's own comment ----
+
+const PROMOTED: &str = "Drops the name \u{2014} A caller passing a name sees the fixed greeting.";
+
+fn user_comments(app: &App) -> Vec<(String, u32, String)> {
+    let mut out = Vec::new();
+    for review in app.session.files.values() {
+        for (line, cs) in &review.line_comments {
+            for c in cs {
+                out.push((c.content.clone(), *line, c.author.clone()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn p_on_finding_line_opens_prefilled_comment() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    press(&mut app, KeyCode::Char('f'));
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.input_mode, InputMode::Comment, "{}", message(&app));
+    assert_eq!(app.comment_buffer, PROMOTED);
+    assert_eq!(app.comment_cursor, app.comment_buffer.len());
+    assert_eq!(app.comment_line, Some((2, LineSide::New)));
+    assert_eq!(app.comment_line_range, None);
+    assert!(!app.comment_is_file_level && !app.comment_is_review_level);
+    assert_eq!(app.editing_comment_id, None);
+}
+
+#[test]
+fn p_on_finding_row_opens_prefilled_comment() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    let rows = finding_row_idxs(&app);
+    app.diff_state.cursor_line = rows[1];
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.input_mode, InputMode::Comment, "{}", message(&app));
+    assert_eq!(app.comment_buffer, PROMOTED);
+    assert_eq!(app.comment_line, Some((2, LineSide::New)));
+    assert_eq!(app.diff_state.current_file_idx, 0);
+}
+
+#[test]
+fn p_uses_body_when_no_failure_scenario() {
+    let f = r#"{"id":"F1","level":"review","category":"bug","title":"Odd","body":"Only a body.","file":"src/a.rs","side":"new","line":2,"source":"judge"}"#;
+    let (mut app, _d) = finding_app(&[f.to_string()]);
+    press(&mut app, KeyCode::Char('f'));
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.input_mode, InputMode::Comment, "{}", message(&app));
+    assert_eq!(app.comment_buffer, "Odd \u{2014} Only a body.");
+}
+
+#[test]
+fn p_elsewhere_warns_no_finding_here() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    app.diff_state.cursor_line = 0;
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(message(&app), "no finding here");
+    assert!(matches!(
+        app.message.as_ref().map(|m| &m.message_type),
+        Some(MessageType::Warning)
+    ));
+}
+
+#[test]
+fn p_unbound_without_guide() {
+    let (app, _) = app();
+    assert_eq!(map_guide_normal_key(&app, key('p')), None);
+    let (mut with, _d) = finding_app(&[attention(2)]);
+    assert_eq!(
+        map_guide_normal_key(&with, key('p')),
+        Some(Action::Guide(GuideAction::Promote))
+    );
+    with.run_guide_command("off");
+    assert_eq!(map_guide_normal_key(&with, key('p')), None);
+}
+
+#[test]
+fn promoted_comment_is_saved_as_the_users_and_cancel_saves_nothing() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    press(&mut app, KeyCode::Char('f'));
+    press(&mut app, KeyCode::Char('p'));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert!(user_comments(&app).is_empty(), "cancel saves nothing");
+    assert!(!finding_row_idxs(&app).is_empty(), "the finding row stays");
+
+    press(&mut app, KeyCode::Char('p'));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_mode, InputMode::Normal, "{}", message(&app));
+    assert_eq!(
+        user_comments(&app),
+        vec![(PROMOTED.to_string(), 2, app.username.clone())]
+    );
+    assert_ne!(app.username, "AI review");
+    assert!(!finding_row_idxs(&app).is_empty(), "the finding row stays");
+}
+
+// ---- T11: the "How this works" panel section ----
+
+fn help_row(app: &App, width: usize) -> Option<usize> {
+    app.guide_panel_rows(width)
+        .iter()
+        .position(|r| r.target == Some(PanelTarget::Toggle(PanelSection::Help)))
+}
+
+#[test]
+fn help_section_is_first_and_collapsed_by_default() {
+    let (app, _dir) = rich_app();
+    let rows = app.guide_panel_rows(100);
+    assert_eq!(rows[0].text, "\u{25b8} How this works  ?");
+    assert_eq!(
+        rows[0].target,
+        Some(PanelTarget::Toggle(PanelSection::Help))
+    );
+    assert!(
+        !rows.iter().any(|r| r.text.contains("Why a guide")),
+        "collapsed"
+    );
+}
+
+#[test]
+fn question_mark_in_panel_expands_help_and_selects_it() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_scroll = 7;
+    select(&mut app, PanelTarget::Chunk(0));
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!(app.input_mode, InputMode::Guide);
+    assert_eq!(
+        app.guide.panel_sel,
+        Some(PanelTarget::Toggle(PanelSection::Help))
+    );
+    let rows = row_texts(&app, 100);
+    assert_eq!(rows[0], "\u{25be} How this works  ?");
+    assert_eq!(rows[1], "Why a guide");
+    assert_eq!(app.guide.panel_scroll, 0);
+    // Enter toggles it like the other sections.
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(row_texts(&app, 100)[0], "\u{25b8} How this works  ?");
+}
+
+#[test]
+fn question_mark_again_collapses_help() {
+    let (mut app, _dir) = rich_app();
+    press(&mut app, KeyCode::Char('?'));
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!(app.input_mode, InputMode::Guide);
+    let rows = row_texts(&app, 100);
+    assert_eq!(rows[0], "\u{25b8} How this works  ?");
+    assert!(!rows.iter().any(|r| r.contains("Why a guide")));
+}
+
+#[test]
+fn guide_help_command_opens_panel_with_help_expanded() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    app.run_guide_command("help");
+    assert_eq!(app.input_mode, InputMode::Guide);
+    assert_eq!(
+        app.guide.panel_sel,
+        Some(PanelTarget::Toggle(PanelSection::Help))
+    );
+    let rows = row_texts(&app, 100);
+    assert_eq!(rows[0], "\u{25be} How this works  ?");
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("Trust-Calibrated Code Review"))
+    );
+}
+
+#[test]
+fn guide_help_without_guide_answers_like_bare_guide() {
+    let (mut app, _) = app();
+    app.run_guide_command("");
+    let bare = message(&app);
+    app.message = None;
+    app.run_guide_command("help");
+    assert_eq!(message(&app), bare);
+    assert_eq!(bare, "guide: none loaded (use :guide load <path>)");
+    assert_eq!(app.input_mode, InputMode::Normal);
+}
+
+#[test]
+fn help_rows_fit_width_40_without_panic() {
+    use unicode_width::UnicodeWidthStr;
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_expanded.push(PanelSection::Help);
+    for width in [1, 2, 5, 12, 20, 40, 100] {
+        for row in app.guide_panel_rows(width) {
+            assert!(row.text.width() <= width, "width {width}: {:?}", row.text);
+        }
+    }
+    let rows = row_texts(&app, 40);
+    assert!(rows.len() > 30, "{rows:#?}");
+    assert_eq!(help_row(&app, 40), Some(0));
+}
+
+#[test]
+fn help_shows_configured_leader() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_expanded.push(PanelSection::Help);
+    let rows = row_texts(&app, 100);
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("  ;g ") && r.contains("open / close this panel")),
+        "{rows:#?}"
+    );
+    app.leader_key = ',';
+    let rows = row_texts(&app, 100);
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("  ,g ") && r.contains("open / close this panel")),
+        "{rows:#?}"
+    );
+    assert!(!rows.iter().any(|r| r.contains("<leader>")));
+}
+
+#[test]
+fn help_copy_credits_the_paper_and_names_no_single_agent() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_expanded.push(PanelSection::Help);
+    // Wide enough that no phrase wraps.
+    let all = row_texts(&app, 300).join("\n");
+    for needle in [
+        "Lund University",
+        "JetBrains Research",
+        "never runs a model",
+        "Trust-Calibrated Code Review",
+    ] {
+        assert!(all.contains(needle), "missing {needle:?}:\n{all}");
+    }
+    assert!(!all.contains("Claude"), "{all}");
+}
+
+#[test]
+fn panel_hint_and_help_popup_advertise_the_help() {
+    let (mut app, _) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(&path, &two_chunks());
+    app.load_guide(path);
+    app.message = None;
+    assert!(
+        status_line(&app).contains("? how this works"),
+        "{}",
+        status_line(&app)
+    );
+    let help: String = crate::input::guide_keys::guide_help_lines()
+        .iter()
+        .map(|l| l.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        help.contains("? in the Guide panel, :guide help   how guided review works"),
+        "{help}"
+    );
 }

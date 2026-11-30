@@ -16,6 +16,10 @@ pub enum GuideAction {
     PanelEnter,
     PanelScrollDown,
     PanelScrollUp,
+    /// `p`: copy the finding at the cursor into the reviewer's own comment.
+    Promote,
+    /// `?` in the Guide panel: show or hide the "How this works" section.
+    PanelHelp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

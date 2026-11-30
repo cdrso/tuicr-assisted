@@ -145,6 +145,8 @@ problem), `△` (worth a look) or `✓` (checked). Both come from the AI review 
 | `>` / `<` | Next / previous stop |
 | `a` | Approve the chunk under the cursor; press again to undo |
 | `f` / `F` | Next / previous finding (findings are shown under the line they refer to) |
+| `p` | Copy the finding at the cursor into a comment of your own |
+| `?` in the Guide panel, `:guide help` | Explain how guided review works |
 | `<leader>g` | Open or close the Guide panel |
 | `:guide findings` | Hide or show the finding rows in the diff |
 | `:guide load <path>`, `:guide reload` | Load a guide, or re-read it now (tuicr also reloads it when the file changes) |
