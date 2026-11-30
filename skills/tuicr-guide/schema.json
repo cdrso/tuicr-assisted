@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tuicr-review-guide-v1",
+  "title": "tuicr review guide, version 1 (documentation only; guide.py check is the validator; see docs/GUIDE.md)",
+  "type": "object",
+  "required": ["guide_version", "chunks"],
+  "properties": {
+    "guide_version": {"const": 1},
+    "producer": {"type": "object", "properties": {"name": {"type": "string"}, "model": {"type": "string"}, "created_at": {"type": "string"}, "duration_s": {"type": "number"}}},
+    "target": {"type": "object", "properties": {"vcs": {"type": "string"}, "scope": {"type": "string"}}},
+    "task": {"type": "string"},
+    "summary": {"type": "string", "description": "at most 3 sentences"},
+    "walkthrough": {"type": "string"},
+    "walkthrough_source": {"enum": ["author", "judge"]},
+    "claims": {"type": "array", "items": {"type": "string"}},
+    "touches": {"type": "array", "items": {"type": "string"}},
+    "checks": {"type": "array", "maxItems": 500, "items": {"type": "object", "required": ["name", "result"],
+      "properties": {"name": {"type": "string"}, "result": {"enum": ["pass", "fail", "not_run"]}, "detail": {"type": "string"}}}},
+    "judge_limits": {"type": "array", "items": {"type": "string"}},
+    "chunks": {"type": "array", "maxItems": 200, "description": "array order is tour order", "items": {"$ref": "#/$defs/chunk"}},
+    "files": {"type": "array", "items": {"type": "object", "required": ["path"], "properties": {
+      "path": {"type": "string"}, "examined": {"type": "boolean"},
+      "facts": {"type": "array", "items": {"type": "string"}}, "risk": {"$ref": "#/$defs/risk"}}}},
+    "findings": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/finding"}}
+  },
+  "$defs": {
+    "level": {"enum": ["high", "medium", "low"]},
+    "source": {"enum": ["judge", "author", "heuristic", "human"]},
+    "side": {"enum": ["new", "old"], "default": "new"},
+    "confidence": {"type": "object", "required": ["level"], "properties": {"level": {"$ref": "#/$defs/level"}, "source": {"$ref": "#/$defs/source"}}},
+    "risk": {"type": "object", "required": ["level"], "properties": {
+      "level": {"$ref": "#/$defs/level"}, "source": {"$ref": "#/$defs/source"}, "reasons": {"type": "array", "items": {"type": "string"}}}},
+    "range": {"type": "object", "required": ["file"], "description": "no start/end = the whole file", "properties": {
+      "file": {"type": "string", "minLength": 1, "description": "new path for renames, old path for deletions"},
+      "side": {"$ref": "#/$defs/side"}, "start": {"type": "integer", "minimum": 1}, "end": {"type": "integer", "minimum": 1},
+      "anchor_text": {"type": "string", "description": "exact text of line start on that side, compared trimmed"}}},
+    "chunk": {"type": "object", "required": ["id", "ranges"], "properties": {
+      "id": {"type": "string", "minLength": 1}, "title": {"type": "string"}, "rationale": {"type": "string"},
+      "rationale_source": {"enum": ["author", "judge"]}, "prompt_ref": {"type": "string"},
+      "confidence": {"$ref": "#/$defs/confidence"}, "risk": {"$ref": "#/$defs/risk"},
+      "depends_on": {"type": "array", "items": {"type": "string"}, "description": "ids of earlier chunks"},
+      "ranges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/range"}}}},
+    "finding": {"type": "object", "required": ["id", "level", "title"], "properties": {
+      "id": {"type": "string"}, "level": {"enum": ["attention", "review", "checked"]},
+      "category": {"enum": ["bug", "security", "claim", "missing", "test", "perf", "intent", "other"]},
+      "title": {"type": "string"}, "body": {"type": "string"}, "failure_scenario": {"type": "string"},
+      "file": {"type": "string"}, "side": {"$ref": "#/$defs/side"}, "line": {"type": "integer", "minimum": 1},
+      "end_line": {"type": "integer", "minimum": 1}, "anchor_text": {"type": "string"}, "chunk": {"type": "string"},
+      "source": {"$ref": "#/$defs/source"}}}
+  }
+}

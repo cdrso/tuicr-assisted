@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""Producer tooling for tuicr review guides (format: docs/GUIDE.md): facts, numbered-diff, check, show, merge.
+
+Python stdlib only; run as `python3 -I skills/tuicr-guide/guide.py <command>`. Git only. Paths and statuses come from
+`git diff --name-status -z -M`; patch text is used only for hunk line numbers (AGENTS.md invariant 1).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+
+DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M"]
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+RISK_LETTER = {"high": "H", "medium": "M", "low": "L"}
+FINDING_GLYPH = {"attention": "▲", "review": "△", "checked": "✓"}
+MAX_CHUNKS, MAX_FINDINGS, MAX_TEXT = 200, 500, 64 * 1024
+
+
+class Fail(Exception):
+    """A usage or environment problem (exit 2)."""
+
+
+# ---- git ---------------------------------------------------------------------------------------------------------
+def git(repo, *args, check=True):
+    p = subprocess.run(
+        ["git", "-C", repo, "-c", "core.quotePath=false", *args],
+        check=False,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if check and p.returncode != 0:
+        raise Fail(f"git {' '.join(args[:2])} failed: {p.stderr.decode('utf-8', 'replace').strip()}")
+    return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else ""
+
+
+@dataclass
+class Target:
+    worktree: bool
+    spec: str = ""
+
+    def diff_args(self):
+        if self.worktree:
+            return ["HEAD"]
+        if "..." in self.spec:
+            return [self.spec]
+        if ".." in self.spec:
+            a, b = self.spec.split("..", 1)
+            return [a or "HEAD", b or "HEAD"]
+        raise Fail(f"bad range {self.spec!r}; expected A..B")
+
+    def base_ref(self):
+        if self.worktree:
+            return "HEAD"
+        return (self.spec.split("..", 1)[0]) or "HEAD"
+
+
+@dataclass
+class Hunk:
+    header: str
+    rows: list = field(default_factory=list)  # ("line", old|None, new|None, origin, content) | ("raw", text)
+
+    def lines(self, side):
+        for r in self.rows:
+            if r[0] == "line":
+                n = r[2] if side == "new" else r[1]
+                if n is not None and r[3] in (" ", "+" if side == "new" else "-"):
+                    yield n, r[4]
+
+
+@dataclass
+class DFile:
+    path: str  # display path: new path, old path for deletions
+    status: str
+    old_path: str | None = None
+    headers: list = field(default_factory=list)
+    hunks: list = field(default_factory=list)
+
+    def shown(self, side):
+        return {n: t for h in self.hunks for n, t in h.lines(side)}
+
+    def counts(self):
+        add = sum(1 for h in self.hunks for r in h.rows if r[0] == "line" and r[3] == "+")
+        rem = sum(1 for h in self.hunks for r in h.rows if r[0] == "line" and r[3] == "-")
+        return add, rem
+
+
+def parse_name_status(out):
+    toks = out.split("\0")
+    entries, i = [], 0
+    while i < len(toks) and toks[i]:
+        st = toks[i]
+        if st[0] in "RC":
+            entries.append((st, toks[i + 1], toks[i + 2]))
+            i += 3
+        else:
+            entries.append((st, toks[i + 1], toks[i + 1]))
+            i += 2
+    return entries
+
+
+def parse_patch(text):
+    """-> list of (headers, hunks); hunks consumed by their declared counts (invariant 1)."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    sections, i = [], 0
+    while i < len(lines):
+        l = lines[i]
+        if l.startswith("diff --git "):
+            sections.append(([l], []))
+            i += 1
+            continue
+        m = HUNK_RE.match(l)
+        if not m or not sections:
+            if sections:
+                sections[-1][0].append(l)
+            i += 1
+            continue
+        oc = int(m.group(2)) if m.group(2) is not None else 1
+        nc = int(m.group(4)) if m.group(4) is not None else 1
+        old, new = int(m.group(1)), int(m.group(3))
+        h = Hunk(l)
+        i += 1
+        while i < len(lines) and (oc > 0 or nc > 0):
+            c, rest = lines[i][:1], lines[i][1:]
+            if c == "\\":
+                h.rows.append(("raw", lines[i]))
+            elif c == "-":
+                h.rows.append(("line", old, None, "-", rest))
+                old += 1
+                oc -= 1
+            elif c == "+":
+                h.rows.append(("line", None, new, "+", rest))
+                new += 1
+                nc -= 1
+            else:  # context (a blank line means an empty context line)
+                h.rows.append(("line", old, new, " ", rest))
+                old += 1
+                new += 1
+                oc -= 1
+                nc -= 1
+            i += 1
+        while i < len(lines) and lines[i].startswith("\\"):
+            h.rows.append(("raw", lines[i]))
+            i += 1
+        sections[-1][1].append(h)
+    return sections
+
+
+def untracked_file(repo, rel):
+    full = os.path.join(repo, rel)
+    try:
+        with open(full, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    f = DFile(rel, "A")
+    f.headers = [f"diff --git a/{rel} b/{rel}", "new file mode 100644"]
+    if b"\0" in data[:8000]:
+        f.headers.append(f"Binary files /dev/null and b/{rel} differ")
+        return f
+    text = data.decode("utf-8", "replace")
+    f.headers += ["--- /dev/null", f"+++ b/{rel}"]
+    body = text.split("\n")
+    nonl = body[-1] != ""
+    if not nonl:
+        body.pop()
+    if body:
+        h = Hunk(f"@@ -0,0 +1,{len(body)} @@")
+        for n, c in enumerate(body, 1):
+            h.rows.append(("line", None, n, "+", c))
+        if nonl:
+            h.rows.append(("raw", "\\ No newline at end of file"))
+        f.hunks.append(h)
+    return f
+
+
+def load_diff(repo, target, untracked=False):
+    base = ["diff", *DIFF_FLAGS, *target.diff_args()]
+    entries = parse_name_status(git(repo, "diff", "--name-status", "-z", *DIFF_FLAGS, *target.diff_args()))
+    sections = parse_patch(git(repo, *base[:1], "--patience", *base[1:]))
+    if len(entries) != len(sections):
+        raise Fail(f"git reported {len(entries)} files but the patch has {len(sections)} sections")
+    files = []
+    for (st, old, new), (hdr, hunks) in zip(entries, sections):
+        files.append(DFile(old if st[0] == "D" else new, st, old if old != new else None, hdr, hunks))
+    if untracked:
+        for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+            if rel and not rel.endswith("/"):
+                f = untracked_file(repo, rel)
+                if f:
+                    files.append(f)
+    return files
+
+
+def target_from(args):
+    return Target(True) if args.w else Target(False, args.r)
+
+
+# ---- numbered-diff -----------------------------------------------------------------------------------------------
+def numbered_diff(files):
+    out = []
+    for f in files:
+        out += f.headers
+        for h in f.hunks:
+            out.append(h.header)
+            for r in h.rows:
+                if r[0] == "raw":
+                    out.append(r[1])
+                else:
+                    o = "" if r[1] is None else r[1]
+                    n = "" if r[2] is None else r[2]
+                    out.append(f"{o:>5} {n:>5} {r[3]} {r[4]}")
+    return "\n".join(out) + ("\n" if out else "")
+
+
+# ---- facts -------------------------------------------------------------------------------------------------------
+TAGS = [
+    ("ci", "CI configuration", r"(^|/)(\.github/workflows/|\.gitlab-ci\.yml$|\.circleci/|Jenkinsfile$|\.travis\.yml$|azure-pipelines)"),
+    ("deps", "dependency manifest", r"(^|/)(Cargo\.(toml|lock)|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|go\.(mod|sum)|"
+     r"requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Gemfile(\.lock)?|flake\.lock|composer\.(json|lock))$"),
+    ("build", "build system", r"(^|/)(Makefile|justfile|build\.rs|CMakeLists\.txt|Dockerfile[^/]*|build\.gradle[^/]*|BUILD(\.bazel)?|"
+     r"WORKSPACE|setup\.py|meson\.build)$"),
+    ("env", "environment or secrets config", r"(^|/)(\.env[^/]*|[^/]*\.env|secrets?[^/]*)$"),
+    ("migration", "database migration", r"(^|/)(migrations?|db/migrate)/|\.sql$"),
+    ("auth", "authentication or permissions", r"(?i)(auth|oauth|login|password|credential|permission)"),
+]
+TEST_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|spec)/|(^|/)test_[^/]*$|_test\.[^/]*$|\.(test|spec)\.[^/]*$")
+
+
+def facts(repo, target, untracked):
+    files = load_diff(repo, target, untracked)
+    tests = any(TEST_RE.search(f.path) for f in files)
+    base = target.base_ref()
+    now = time.time()
+    out, touches = [], []
+    for f in files:
+        tags = [t for t, _, rx in TAGS if re.search(rx, f.path)]
+        for t, label, _ in TAGS:
+            if t in tags and label not in touches:
+                touches.append(label)
+        hist = f.old_path or f.path
+        n90, authors, days = 0, set(), None
+        if f.status[0] != "A":
+            log = git(repo, "log", "--since=90.days.ago", "--format=%an <%ae>", base, "--", hist, check=False)
+            rows = [x for x in log.split("\n") if x]
+            n90, authors = len(rows), set(rows)
+            last = git(repo, "log", "-1", "--format=%at", base, "--", hist, check=False).strip()
+            if last.isdigit():
+                days = int((now - int(last)) // 86400)
+        a, r = f.counts()
+        out.append(
+            {
+                "path": f.path,
+                "status": f.status,
+                "added": a,
+                "removed": r,
+                "commits_90d": n90,
+                "days_since_prev_change": days,
+                "authors_90d": len(authors),
+                "tags": tags,
+                "tests_changed_in_diff": tests,
+            }
+        )
+    return {"touches": touches, "files": out}
+
+
+# ---- check -------------------------------------------------------------------------------------------------------
+LEVELS, SOURCES, SIDES = {"high", "medium", "low"}, {"judge", "author", "heuristic", "human"}, {"new", "old"}
+FLEVELS = {"attention", "review", "checked"}
+CATEGORIES = {"bug", "security", "claim", "missing", "test", "perf", "intent", "other"}
+RESULTS = {"pass", "fail", "not_run"}
+WSRC = {"author", "judge"}
+
+
+class Report:
+    def __init__(self):
+        self.errors, self.warnings, self.unanchored = [], [], []
+
+    def err(self, where, msg):
+        self.errors.append({"where": where, "message": msg})
+
+    def warn(self, where, msg):
+        self.warnings.append({"where": where, "message": msg})
+
+    def out(self):
+        return {"ok": not self.errors, "errors": self.errors, "warnings": self.warnings, "unanchored": self.unanchored}
+
+
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+class Validator:
+    def __init__(self, rep):
+        self.r = rep
+
+    def obj(self, v, where, known, required=()):
+        if not isinstance(v, dict):
+            self.r.err(where, "must be an object")
+            return None
+        for k in v:
+            if k not in known:
+                self.r.warn(where, f"unknown field {k}")
+        for k in required:
+            if k not in v:
+                self.r.err(f"{where}.{k}" if where != "$" else k, "required")
+        return v
+
+    def typed(self, d, key, where, typ, name, enum=None):
+        if key not in d:
+            return
+        v, w = d[key], f"{where}.{key}" if where != "$" else key
+        if typ is int:
+            ok = is_int(v)
+        else:
+            ok = isinstance(v, typ)
+        if not ok:
+            self.r.err(w, f"must be {name}")
+        elif enum is not None and v not in enum:
+            self.r.err(w, f"must be one of {'|'.join(sorted(enum))}, got {v!r}")
+
+    def strlist(self, d, key, where):
+        self.typed(d, key, where, list, "an array of strings")
+        if isinstance(d.get(key), list):
+            for i, x in enumerate(d[key]):
+                if not isinstance(x, str):
+                    self.r.err(f"{where}.{key}[{i}]" if where != "$" else f"{key}[{i}]", "must be a string")
+
+    def level_obj(self, d, key, where, reasons):
+        if key not in d:
+            return
+        w = f"{where}.{key}"
+        o = self.obj(d[key], w, {"level", "source"} | ({"reasons"} if reasons else set()), ("level",))
+        if o is None:
+            return
+        self.typed(o, "level", w, str, "a string", LEVELS)
+        self.typed(o, "source", w, str, "a string", SOURCES)
+        if "source" not in o:
+            self.r.err(f"{w}.source", "required")
+        if reasons:
+            self.strlist(o, "reasons", w)
+
+    def guide(self, g):
+        o = self.obj(g, "$", {"guide_version", "producer", "target", "task", "summary", "walkthrough", "walkthrough_source",
+                            "claims", "touches", "checks", "judge_limits", "chunks", "files", "findings"},
+                     ("guide_version", "chunks"))
+        if o is None:
+            return
+        if "guide_version" in o and o["guide_version"] != 1:
+            self.r.err("guide_version", "must be 1")
+        for k in ("task", "summary", "walkthrough"):
+            self.typed(o, k, "$", str, "a string")
+        self.typed(o, "walkthrough_source", "$", str, "a string", WSRC)
+        for k in ("claims", "touches", "judge_limits"):
+            self.strlist(o, k, "$")
+        if "producer" in o and self.obj(o["producer"], "producer", {"name", "model", "created_at", "duration_s"}):
+            for k in ("name", "model", "created_at"):
+                self.typed(o["producer"], k, "producer", str, "a string")
+        if "target" in o and self.obj(o["target"], "target", {"vcs", "scope"}):
+            for k in ("vcs", "scope"):
+                self.typed(o["target"], k, "target", str, "a string")
+        self.checks(o)
+        self.chunks(o)
+        self.files(o)
+        self.findings(o)
+
+    def checks(self, o):
+        self.typed(o, "checks", "$", list, "an array")
+        for i, c in enumerate(o.get("checks") if isinstance(o.get("checks"), list) else []):
+            w = f"checks[{i}]"
+            c = self.obj(c, w, {"name", "result", "detail"}, ("name", "result"))
+            if c:
+                for k in ("name", "detail"):
+                    self.typed(c, k, w, str, "a string")
+                self.typed(c, "result", w, str, "a string", RESULTS)
+
+    def chunks(self, o):
+        self.typed(o, "chunks", "$", list, "an array")
+        chunks = o.get("chunks") if isinstance(o.get("chunks"), list) else []
+        if len(chunks) > MAX_CHUNKS:
+            self.r.warn("chunks", f"more than {MAX_CHUNKS} chunks; the loader truncates")
+        seen = {}
+        for i, c in enumerate(chunks):
+            w = f"chunks[{i}]"
+            c = self.obj(c, w, {"id", "title", "rationale", "rationale_source", "prompt_ref", "confidence", "risk",
+                                "depends_on", "ranges"}, ("id", "ranges"))
+            if c is None:
+                continue
+            self.typed(c, "id", w, str, "a string")
+            if isinstance(c.get("id"), str):
+                if not c["id"]:
+                    self.r.err(f"{w}.id", "must be non-empty")
+                elif c["id"] in seen:
+                    self.r.err(f"{w}.id", f"duplicate id {c['id']}")
+                seen.setdefault(c["id"], i)
+            for k in ("title", "rationale", "prompt_ref"):
+                self.typed(c, k, w, str, "a string")
+            if not c.get("title"):
+                self.r.warn(f"{w}.title", "missing title")
+            self.typed(c, "rationale_source", w, str, "a string", WSRC)
+            self.level_obj(c, "confidence", w, False)
+            self.level_obj(c, "risk", w, True)
+            self.strlist(c, "depends_on", w)
+            for j, d in enumerate(c.get("depends_on") if isinstance(c.get("depends_on"), list) else []):
+                if isinstance(d, str) and not (d in seen and seen[d] < i):
+                    self.r.err(f"{w}.depends_on[{j}]", f"{d!r} is not an earlier chunk")
+            self.typed(c, "ranges", w, list, "an array")
+            rs = c.get("ranges") if isinstance(c.get("ranges"), list) else []
+            if "ranges" in c and isinstance(c["ranges"], list) and not rs:
+                self.r.err(f"{w}.ranges", "needs at least one range")
+            for j, rg in enumerate(rs):
+                self.range(rg, f"{w}.ranges[{j}]")
+
+    def range(self, rg, w):
+        rg = self.obj(rg, w, {"file", "side", "start", "end", "anchor_text"}, ("file",))
+        if rg is None:
+            return
+        self.typed(rg, "file", w, str, "a string")
+        if rg.get("file") == "":
+            self.r.err(f"{w}.file", "must be non-empty")
+        self.typed(rg, "side", w, str, "a string", SIDES)
+        self.typed(rg, "anchor_text", w, str, "a string")
+        for k in ("start", "end"):
+            self.typed(rg, k, w, int, "an integer")
+            if is_int(rg.get(k)) and rg[k] < 1:
+                self.r.err(f"{w}.{k}", "lines are 1-based")
+        if "end" in rg and "start" not in rg:
+            self.r.err(w, "end given without start")
+        if is_int(rg.get("start")) and is_int(rg.get("end")) and rg["start"] > rg["end"]:
+            self.r.err(w, "start must be <= end")
+
+    def files(self, o):
+        self.typed(o, "files", "$", list, "an array")
+        for i, f in enumerate(o.get("files") if isinstance(o.get("files"), list) else []):
+            w = f"files[{i}]"
+            f = self.obj(f, w, {"path", "examined", "facts", "risk"}, ("path",))
+            if f:
+                self.typed(f, "path", w, str, "a string")
+                self.typed(f, "examined", w, bool, "a boolean")
+                self.strlist(f, "facts", w)
+                self.level_obj(f, "risk", w, True)
+
+    def findings(self, o):
+        self.typed(o, "findings", "$", list, "an array")
+        fs = o.get("findings") if isinstance(o.get("findings"), list) else []
+        if len(fs) > MAX_FINDINGS:
+            self.r.warn("findings", f"more than {MAX_FINDINGS} findings; the loader truncates")
+        ids = {c.get("id") for c in o.get("chunks", []) if isinstance(c, dict)} if isinstance(o.get("chunks"), list) else set()
+        for i, f in enumerate(fs):
+            w = f"findings[{i}]"
+            f = self.obj(f, w, {"id", "level", "category", "title", "body", "failure_scenario", "file", "side", "line",
+                                "end_line", "anchor_text", "chunk", "source"}, ("id", "level", "title", "file", "line"))
+            if f is None:
+                continue
+            for k in ("id", "title", "body", "failure_scenario", "file", "anchor_text"):
+                self.typed(f, k, w, str, "a string")
+            self.typed(f, "level", w, str, "a string", FLEVELS)
+            self.typed(f, "category", w, str, "a string", CATEGORIES)
+            self.typed(f, "side", w, str, "a string", SIDES)
+            self.typed(f, "source", w, str, "a string", SOURCES)
+            self.typed(f, "chunk", w, str, "a string")
+            if isinstance(f.get("chunk"), str) and f["chunk"] not in ids:
+                self.r.err(f"{w}.chunk", f"unknown chunk {f['chunk']!r}")
+            for k in ("line", "end_line"):
+                self.typed(f, k, w, int, "an integer")
+                if is_int(f.get(k)) and f[k] < 1:
+                    self.r.err(f"{w}.{k}", "lines are 1-based")
+            if is_int(f.get("line")) and is_int(f.get("end_line")) and f["end_line"] < f["line"]:
+                self.r.err(f"{w}.end_line", "must be >= line")
+            if f.get("level") == "attention" and not f.get("failure_scenario"):
+                self.r.warn(w, "attention finding without failure_scenario")
+
+
+def walk_text(v, where, rep):
+    if isinstance(v, str):
+        if len(v.encode("utf-8")) > MAX_TEXT:
+            rep.warn(where, "text field over 64 KiB; the loader truncates")
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            walk_text(x, f"{where}[{i}]", rep)
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            walk_text(x, f"{where}.{k}" if where != "$" else k, rep)
+
+
+def usable_range(rg):
+    return isinstance(rg, dict) and isinstance(rg.get("file"), str) and rg.get("file")
+
+
+def span(d, a, b):
+    s, e = d.get(a), d.get(b)
+    s, e = (s if is_int(s) else None), (e if is_int(e) else None)
+    if s is None and e is None:
+        return None
+    return (s or e, e or s)
+
+
+def anchor_item(item, where, files, rep, fix, kind):
+    """Check one range or finding. Returns the DFile when it anchors, else None."""
+    path = item.get("file")
+    f = files.get(path)
+    side = item.get("side") if item.get("side") in SIDES else "new"
+    sp = span(item, "start", "end") if kind == "range" else span(item, "line", "end_line")
+    label = f"{path}" + (f" {side} {sp[0]}-{sp[1]}" if sp else "")
+
+    def bad(msg):
+        rep.err(where, f"{msg}: {label}")
+        rep.unanchored.append({"where": where, "message": f"{msg}: {label}"})
+
+    if f is None:
+        bad("file not in diff")
+        return None
+    if sp is None:
+        return f
+    shown = f.shown(side)
+    if not any(sp[0] <= n <= sp[1] for n in shown):
+        bad("lines not in diff")
+        return None
+    anchor = item.get("anchor_text")
+    if isinstance(anchor, str) and sp[0] in shown and shown[sp[0]].strip() != anchor.strip():
+        bad("text changed (stale)")
+        return None
+    if fix is not None and "anchor_text" not in item and sp[0] in shown:
+        item["anchor_text"] = shown[sp[0]]
+        fix.append(where)
+    return f
+
+
+def anchor_guide(g, files, rep, fix):
+    by = {f.path: f for f in files}
+    shared = {}
+    for ci, c in enumerate(g.get("chunks") if isinstance(g.get("chunks"), list) else []):
+        if not isinstance(c, dict) or not isinstance(c.get("ranges"), list):
+            continue
+        for ri, rg in enumerate(c["ranges"]):
+            if not usable_range(rg):
+                continue
+            f = anchor_item(rg, f"chunks[{ci}].ranges[{ri}]", by, rep, fix, "range")
+            if f is None:
+                continue
+            side = rg.get("side") if rg.get("side") in SIDES else "new"
+            sp = span(rg, "start", "end")
+            for hi, h in enumerate(f.hunks):
+                if sp is None or any(sp[0] <= n <= sp[1] for n, _ in h.lines(side)):
+                    ids = shared.setdefault((f.path, hi), [])
+                    if isinstance(c.get("id"), str) and c["id"] not in ids:
+                        ids.append(c["id"])
+    for (path, hi), ids in shared.items():
+        if len(ids) > 1:
+            hdr = by[path].hunks[hi].header.split(" @@")[0] + " @@"
+            rep.warn(path, f"hunk split across {', '.join(ids)} ({hdr})")
+    for fi, fd in enumerate(g.get("findings") if isinstance(g.get("findings"), list) else []):
+        if isinstance(fd, dict) and isinstance(fd.get("file"), str) and fd["file"] and "line" in fd:
+            anchor_item(fd, f"findings[{fi}]", by, rep, fix, "finding")
+
+
+def atomic_write(path, text):
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".guide-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, os.stat(path).st_mode & 0o7777 if os.path.exists(path) else 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def cmd_check(args):
+    rep = Report()
+    if args.fix and not (args.w or args.r):
+        raise Fail("--fix needs a target (--repo R with -w or -r A..B)")
+    try:
+        with open(args.guide, encoding="utf-8") as fh:
+            g = json.load(fh)
+    except (OSError, ValueError) as e:
+        rep.err("$", f"cannot read guide: {e}")
+        print(json.dumps(rep.out(), indent=2, ensure_ascii=False))
+        return 1
+    Validator(rep).guide(g)
+    walk_text(g, "$", rep)
+    if args.w or args.r:
+        if not args.repo:
+            raise Fail("a target needs --repo")
+        fixed = []
+        anchor_guide(g, load_diff(args.repo, target_from(args)), rep, fixed if args.fix else None)
+        if fixed:
+            atomic_write(args.guide, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+    print(json.dumps(rep.out(), indent=2, ensure_ascii=False))
+    return 1 if rep.errors else 0
+
+
+# ---- show --------------------------------------------------------------------------------------------------------
+def letter(o):
+    lv = o.get("level") if isinstance(o, dict) else None
+    return RISK_LETTER.get(lv, "?")
+
+
+SRC_LABEL = {"judge": "AI review", "author": "author", "heuristic": "heuristic", "human": "you"}
+
+
+def src(x):
+    """On-screen name of a source (same mapping as the tuicr UI); the file format keeps "judge"."""
+    return SRC_LABEL.get(x, x)
+
+
+def loc(file, side, a, b=None):
+    t = "~" if side == "old" else ""
+    return f"{file}:{t}{a}" + (f"-{t}{b}" if b is not None else "")
+
+
+def cmd_show(args):
+    with open(args.guide, encoding="utf-8") as fh:
+        g = json.load(fh)
+    L = ["Review guide · model opinions, not verdicts (AI review output is a model's opinion; you decide)"]
+    p = g.get("producer")
+    if isinstance(p, dict):
+        L.append("Produced by " + " · ".join(src(str(p[k])) if k == "name" else str(p[k]) for k in ("name", "model", "created_at") if p.get(k)))
+    for label, key in (("Task", "task"), ("Summary", "summary")):
+        if g.get(key):
+            L += ["", f"{label}: {g[key]}"]
+    if g.get("touches"):
+        L += ["", "Touches: " + "; ".join(g["touches"])]
+    if g.get("checks"):
+        L += ["", "Checks run:"]
+        for c in g["checks"]:
+            L.append(f"  [{c.get('result', '?')}] {c.get('name', '')}" + (f" - {c['detail']}" if c.get("detail") else ""))
+    if g.get("judge_limits"):
+        L += ["", "Not checked by the AI review:"] + [f"  - {x}" for x in g["judge_limits"]]
+    if g.get("walkthrough"):
+        L += ["", f"Walkthrough ({src(g.get('walkthrough_source', 'source unknown'))}):"]
+        L += ["  " + x for x in g["walkthrough"].split("\n")]
+    L += ["", "Tour"]
+    for c in g.get("chunks", []):
+        risk = c.get("risk")
+        r = f"risk {letter(risk)}" + (f" ({src(risk['source'])})" if isinstance(risk, dict) and risk.get("source") else "")
+        L.append(f"{c.get('id', '?')} · {c.get('title', '')} · {r}")
+        reasons = risk.get("reasons") if isinstance(risk, dict) else None
+        if isinstance(risk, dict):
+            L.append("    reasons: " + ("; ".join(reasons) if reasons else "(no reason given)"))
+        conf = c.get("confidence")
+        if isinstance(conf, dict):
+            L.append(f"    confidence {letter(conf)}" + (f" ({src(conf['source'])})" if conf.get("source") else ""))
+        for rg in c.get("ranges", []):
+            sp = span(rg, "start", "end")
+            L.append("    " + (loc(rg.get("file", "?"), rg.get("side"), *sp) if sp else f"{rg.get('file', '?')} (whole file)"))
+        if c.get("rationale"):
+            L.append(f"    {c['rationale']} ({src(c.get('rationale_source', 'source unknown'))})")
+        if c.get("prompt_ref"):
+            L.append(f"    task link: {c['prompt_ref']}")
+    if g.get("findings"):
+        L += ["", "Findings (model opinions, not verdicts)"]
+        for f in g["findings"]:
+            sp = span(f, "line", "end_line")
+            at = " " + loc(f["file"], f.get("side"), *(sp if sp and sp[0] != sp[1] else (sp[0],))) if f.get("file") and sp else (
+                f" {f['file']}" if f.get("file") else "")
+            L.append(f"{FINDING_GLYPH.get(f.get('level'), '?')} {f.get('id', '?')}{at} {f.get('title', '')}")
+            if f.get("failure_scenario"):
+                L.append(f"    failure scenario: {f['failure_scenario']}")
+            if f.get("body"):
+                L.append(f"    {f['body']}")
+            meta = [x for x in (src(f.get("source")) if f.get("source") else None, f.get("category")) if x]
+            if meta:
+                L.append("    (" + ", ".join(meta) + ")")
+    print("\n".join(L))
+    return 0
+
+
+# ---- merge -------------------------------------------------------------------------------------------------------
+def load_json(path, what):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as e:
+        raise Fail(f"cannot read {what} {path}: {e}")
+
+
+def fact_strings(f):
+    s = ["new file"] if f["status"][0] == "A" else [f"{f['commits_90d']} commits in 90 days"]
+    if f["status"][0] != "A" and f.get("days_since_prev_change") is not None:
+        s.append(f"previous change {f['days_since_prev_change']} days earlier")
+    if f.get("tags"):
+        s.append("tags: " + ", ".join(f["tags"]))
+    return s
+
+
+def cmd_merge(args):
+    judge, facts_ = load_json(args.judge, "judge output"), load_json(args.facts, "facts")
+    author = load_json(args.author, "author notes") if args.author else {}
+    g = {"guide_version": 1, "target": {"vcs": "git", "scope": args.scope}}
+    for k in ("task", "summary", "claims"):
+        if k in author:
+            g[k] = author[k]
+    if "walkthrough" in author:
+        g["walkthrough"], g["walkthrough_source"] = author["walkthrough"], "author"
+    elif "walkthrough" in judge:  # author notes without a walkthrough still get the judge's
+        g["walkthrough"], g["walkthrough_source"] = judge["walkthrough"], "judge"
+    if facts_.get("touches"):
+        g["touches"] = facts_["touches"]
+    for k in ("judge_limits", "chunks", "findings"):
+        if k in judge:
+            g[k] = judge[k]
+    files = {f["path"]: f for f in judge.get("files", [])}
+    for f in facts_["files"]:
+        files.setdefault(f["path"], {"path": f["path"], "examined": False})["facts"] = fact_strings(f)
+    g["files"] = list(files.values())
+    g["producer"] = {
+        "name": "tuicr-guide",
+        "model": args.model,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "duration_s": max(0, int(time.time()) - args.started),
+    }
+    atomic_write(args.output, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+    print(f"merged: {len(g.get('chunks', []))} chunks, {len(g.get('findings', []))} findings, {len(g['files'])} files")
+    return 0
+
+
+# ---- CLI ---------------------------------------------------------------------------------------------------------
+def add_target(p, required):
+    grp = p.add_mutually_exclusive_group(required=required)
+    grp.add_argument("-w", action="store_true", help="working tree vs HEAD (git diff HEAD)")
+    grp.add_argument("-r", metavar="A..B", help="git diff A B")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="guide.py", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("facts", "numbered-diff"):
+        p = sub.add_parser(name)
+        p.add_argument("--repo", required=True)
+        add_target(p, True)
+        p.add_argument("--include-untracked", action="store_true")
+    p = sub.add_parser("check")
+    p.add_argument("guide")
+    p.add_argument("--repo")
+    add_target(p, False)
+    p.add_argument("--fix", action="store_true")
+    sub.add_parser("show").add_argument("guide")
+    p = sub.add_parser("merge")
+    p.add_argument("--judge", required=True)
+    p.add_argument("--facts", required=True)
+    p.add_argument("--author")
+    p.add_argument("--scope", required=True, choices=["worktree", "range"])
+    p.add_argument("--model", required=True)
+    p.add_argument("--started", required=True, type=int, metavar="EPOCH")
+    p.add_argument("-o", "--output", required=True)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "check":
+            return cmd_check(args)
+        if args.cmd == "show":
+            return cmd_show(args)
+        if args.cmd == "merge":
+            return cmd_merge(args)
+        files_target = target_from(args)
+        if args.cmd == "facts":
+            print(json.dumps(facts(args.repo, files_target, args.include_untracked), indent=2, ensure_ascii=False))
+        else:
+            sys.stdout.write(numbered_diff(load_diff(args.repo, files_target, args.include_untracked)))
+        return 0
+    except Fail as e:
+        print(f"guide.py: {e}", file=sys.stderr)
+        return 2
+    except BrokenPipeError:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
