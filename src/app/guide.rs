@@ -1183,6 +1183,8 @@ impl App {
             let was_reviewed = review.reviewed;
             match (stop.hunk_idx, key) {
                 (Some(_), Some(key)) => {
+                    self.open_reviewed_hunks
+                        .remove(&(stop.path.clone(), key.clone()));
                     if approve {
                         review.reviewed_hunks.insert(key);
                         review.reviewed = all_hunk_keys
