@@ -1,13 +1,16 @@
 ---
 name: tuicr-guide
-description: Build a review guide (ordered chunks, risk with reasons, overview, independent judge findings) for a code change and show it beside tuicr. Use when the user asks for a review guide, a guided review, or "/tuicr-guide" for uncommitted changes or a commit range, typically right after an agent finished a change.
+description: Build a review guide (ordered chunks, risk with reasons, overview, independent AI-review findings) for a code change and show it in tuicr. Use when the user asks for a review guide, a guided review, or this skill by name, for uncommitted changes or a commit range, typically right after an agent finished a change.
 ---
 
 # tuicr-guide
 
 Produces a guide JSON (format: `docs/GUIDE.md`) that tells a human reviewer where to look first and why. An
-independent judge subagent assesses the diff; you never review it yourself. Judge output is a model's opinion, not a
-verdict.
+independent AI review (the judge, run in a fresh context) assesses the diff; you never review it yourself. Judge
+output is a model's opinion, not a verdict.
+
+Works with any coding agent that can run shell commands (Claude Code, Codex, OpenCode, others). Where a step depends
+on what your agent can do, it states the requirement rather than a tool name.
 
 ## Rules
 
@@ -20,7 +23,7 @@ verdict.
 
 1. **Locate the tools.** Resolve through the skill directory's real path, never the cwd:
    ```bash
-   SKILL_DIR=$(realpath <skill dir>)   # the "Base directory for this skill" shown when this skill loaded
+   SKILL_DIR=$(realpath <skill directory>)   # the directory that contains this SKILL.md
    GUIDE_PY="$SKILL_DIR/guide.py"; JUDGE_MD="$SKILL_DIR/judge.md"
    ```
    Run everything as `python3 -I "$GUIDE_PY" ...`. Record `START=$(date +%s)`.
@@ -46,8 +49,13 @@ verdict.
      claims that are true as far as you know; the judge will test them.
    Do not describe risk, and do not rate your own work.
 
-5. **Spawn the judge.** Agent tool, `subagent_type: "general-purpose"`, `model: "sonnet"` (`"opus"` only if the user
-   asked). A fresh agent: do not fork, do not pass the conversation. Prompt = the full text of `$JUDGE_MD`, then:
+5. **Run the judge in a fresh context.** The judge must not see this conversation; that is what makes it
+   independent. Use the first of these your agent supports:
+   - A subagent that starts with an empty context (for example Claude Code's Agent tool with `general-purpose`, or
+     an OpenCode subagent). Do not fork this conversation into it.
+   - A separate non-interactive run of your agent's CLI from the repo root (for example `claude -p`, `codex exec`,
+     `opencode run`). It needs read access to the repo and write access to `$OUT`.
+   Model: the one the user names, otherwise your agent's default. Prompt = the full text of `$JUDGE_MD`, then:
    ```
    Numbered diff: $OUT/NAME.diff.txt
    Facts: $OUT/NAME.facts.json
@@ -64,7 +72,7 @@ verdict.
      -o "$OUT/NAME.json.tmp"
    ```
    Pass `--author` only if the author file exists. `--scope worktree` for `-w`, `range` for `-r`. `--model` is the
-   full id behind the alias you used (e.g. `claude-sonnet-5-5`); the alias only if you don't know it. It prints
+   judge's exact model id if you know it, otherwise the name you used. It prints
    `merged: N chunks, M findings, K files`. Do not add `checks` unless you ran real tests.
    Field rules (the script applies them): author notes supply `task`/`summary`/`claims`/`walkthrough`
    (`walkthrough_source: "author"`, else the judge's, `"judge"`); judge chunks/files/findings pass through unchanged,
@@ -75,26 +83,30 @@ verdict.
    python3 -I "$GUIDE_PY" check "$OUT/NAME.json.tmp" --repo R -w --fix    # or -r A..B
    ```
    Exit 0: continue (warnings are fine; `--fix` filled `anchor_text`). Exit 1: send the `errors` array back to the
-   judge once (SendMessage to the same agent, or a new judge with the same inputs plus the errors), have it rewrite
+   judge once (continue the same subagent if your agent can, otherwise run a new judge with the same inputs plus the
+   errors), have it rewrite
    `NAME.judge.json`, re-merge, re-check. If it still fails, show the user the errors and stop. Never publish a guide
    that fails `check`.
 
 8. **Publish.** `mv "$OUT/NAME.json.tmp" "$OUT/NAME.json"` (stable path, so tuicr reloads it on re-runs). Run
    `check` again on the final path if the file was touched after `--fix`.
 
-9. **Open it in tuicr.** Only the fork's build understands `--guide` (an installed `tuicr` may not):
+9. **Open it in tuicr.** `--guide` needs a tuicr built from the repository this skill ships in; an upstream release
+   does not have it. Take the first candidate that has it: `tuicr` on `PATH`, then that repository's release build.
    ```bash
-   FORK_ROOT=$(realpath "$SKILL_DIR/../.."); TUICR="$FORK_ROOT/target/release/tuicr"
-   "$TUICR" --help 2>/dev/null | grep -q -- '--guide' || TUICR=""
+   TUICR=""
+   for c in tuicr "$(realpath "$SKILL_DIR/../..")/target/release/tuicr"; do
+     "$c" --help 2>/dev/null | grep -q -- '--guide' && { TUICR=$c; break; }
+   done
    ```
    - `$TUICR` set and `$TMUX` set: `tmux split-window -h -c R "$TUICR <target> --guide $OUT/NAME.json"`, where
      `<target>` is exactly `-w` or `-r A..B` as used above. Don't wait for it; the user reviews at their own pace.
    - `$TUICR` set, no tmux: print the command for the user to run: `cd R && $TUICR <target> --guide $OUT/NAME.json`.
-   - `$TUICR` empty (fork not built): fall back to the text guide — in tmux
-     `tmux split-window -h "python3 -I $GUIDE_PY show $OUT/NAME.json | less -R"`, otherwise print `show`'s output —
-     and say that `cargo build --release` in the fork enables the in-tuicr guide.
-   Tell the user once: the Guide panel opens first; `>` walks the tour, `a` approves a chunk, `;g` reopens the
-   panel, `:wq` saves and exports their comments. Re-running this skill rewrites the same file and an open tuicr
+   - `$TUICR` empty: fall back to the text guide (in tmux
+     `tmux split-window -h "python3 -I $GUIDE_PY show $OUT/NAME.json | less -R"`, otherwise print `show`'s output)
+     and say that `cargo build --release` in the skill's repository enables the in-tuicr guide.
+   Tell the user once: the Guide panel opens first; `>` walks the tour, `a` approves a chunk, `f` jumps to the next
+   finding, `;g` reopens the panel, `:wq` saves and exports their comments. Re-running this skill rewrites the same file and an open tuicr
    reloads it within a second. When the user says they're done, read their comments with
    `tuicr review comments --repo R` (upstream tuicr skill workflow); act only on comments they wrote.
 
