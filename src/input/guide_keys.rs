@@ -35,6 +35,27 @@ pub fn map_guide_normal_key(app: &App, key: KeyEvent) -> Option<Action> {
     }
 }
 
+/// Keys of the Guide panel (`InputMode::Guide`). `leader` stays a prefix so `;g` closes the panel.
+pub fn map_guide_panel_key(key: KeyEvent, leader: char) -> Option<Action> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    Some(match key.code {
+        KeyCode::Esc | KeyCode::Char('q') if !ctrl => Action::ExitMode,
+        KeyCode::Char('j') | KeyCode::Down if !ctrl => Action::Guide(GuideAction::PanelDown),
+        KeyCode::Char('k') | KeyCode::Up if !ctrl => Action::Guide(GuideAction::PanelUp),
+        KeyCode::Enter => Action::Guide(GuideAction::PanelEnter),
+        KeyCode::Char('d') if ctrl => Action::Guide(GuideAction::PanelScrollDown),
+        KeyCode::Char('u') if ctrl => Action::Guide(GuideAction::PanelScrollUp),
+        KeyCode::PageDown => Action::Guide(GuideAction::PanelScrollDown),
+        KeyCode::PageUp => Action::Guide(GuideAction::PanelScrollUp),
+        KeyCode::Char('>') if !ctrl => Action::Guide(GuideAction::NextStop),
+        KeyCode::Char(c) if !ctrl && c == leader => Action::PendingLeaderCommand,
+        _ => return None,
+    })
+}
+
 /// While a guide is loaded, the guide keys lead the diff pane's normal-mode hint. Prefixes upstream's hint
 /// instead of copying it, so the rest of the hint stays in sync with upstream.
 pub fn with_guide_hint(app: &App, hints: Cow<'static, str>) -> Cow<'static, str> {
@@ -45,7 +66,8 @@ pub fn with_guide_hint(app: &App, hints: Cow<'static, str>) -> Cow<'static, str>
         && !hints.is_empty();
     if guide_keys_active(app) && diff_pane_normal_hint {
         Cow::Owned(format!(
-            "   > next stop \u{00b7} a approve \u{00b7} {}",
+            "   > next stop \u{00b7} a approve \u{00b7} {}g guide \u{00b7} {}",
+            app.leader_key,
             hints.trim_start()
         ))
     } else {
@@ -64,6 +86,7 @@ pub fn guide_help_lines() -> Vec<Line<'static>> {
         Line::from("  >          Next tour stop (crosses files; no wrap-around)"),
         Line::from("  <          Previous tour stop"),
         Line::from("  a          Approve the current chunk (again to unapprove)"),
+        Line::from("  ;g         Open / close the Guide panel (j/k, Enter, > tour, Esc)"),
         Line::from(""),
     ]
 }

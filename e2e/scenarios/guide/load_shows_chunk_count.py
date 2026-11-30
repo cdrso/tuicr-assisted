@@ -33,4 +33,5 @@ def main(s: Scenario) -> None:
     tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
     tui.wait_for("guide · not in a chunk · 0/3 approved")  # C1, C2 and the implicit chunk
     tui.wait_for("Files · 0/8")
+    tui.keys("Escape").wait_gone("model opinions")  # the Guide panel opens on load (T7)
     tui.quit()

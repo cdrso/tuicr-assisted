@@ -375,14 +375,19 @@ fn guide_load_and_reload_commands() {
 }
 
 #[test]
-fn bare_guide_command_shows_status_text() {
+fn bare_guide_command_toggles_the_panel_not_the_status() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("guide.json");
     write(&path, &two_chunks());
     app.load_guide(path);
+    assert_eq!(app.input_mode, InputMode::Guide, "opened by the first load");
     app.run_guide_command("");
-    assert_eq!(message(&app), "guide · not in a chunk · 0/2 approved");
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide · not in a chunk · 0/2 approved")
+    );
 }
 
 #[test]
@@ -430,11 +435,20 @@ fn header_shows_guide_status_only_with_a_guide() {
 use crate::input::{Action, GuideAction, guide_keys::map_guide_normal_key};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+/// The Guide panel opens on the first load (T7) and takes the keys; the T3-T6 tests navigate the diff,
+/// so they close it the way a user does.
+fn close_panel(app: &mut App) {
+    if app.input_mode == InputMode::Guide {
+        crate::handler::handle_key(app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    }
+}
+
 fn load_two(app: &mut App) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("guide.json");
     write(&path, &two_chunks());
     app.load_guide(path);
+    close_panel(app);
     dir
 }
 
@@ -844,6 +858,7 @@ fn three_files() -> (App, tempfile::TempDir) {
         &guide_json(&[c1.to_string(), chunk("C2", "src/c.rs", "let z = 1;")]),
     );
     app.load_guide(path);
+    close_panel(&mut app);
     (app, dir)
 }
 
@@ -1124,6 +1139,7 @@ fn guide_app(files: Vec<DiffFile>, chunks: &[String]) -> (App, tempfile::TempDir
     let path = dir.path().join("guide.json");
     write(&path, &guide_json(chunks));
     app.load_guide(path);
+    close_panel(&mut app);
     (app, dir)
 }
 
@@ -1371,4 +1387,594 @@ fn annotation_rows_match_rendered_rows_unified() {
 #[test]
 fn annotation_rows_match_rendered_rows_side_by_side() {
     assert_annotation_rows_match_rendered(DiffViewMode::SideBySide);
+}
+
+// ---- T7: the Guide panel ----
+
+fn press(app: &mut App, code: KeyCode) {
+    crate::handler::handle_key(app, KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn press_ctrl(app: &mut App, c: char) {
+    crate::handler::handle_key(app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+}
+
+fn range(path: &str, anchor_text: &str) -> serde_json::Value {
+    serde_json::json!({"file": path, "side": "new", "start": 2, "end": 2, "anchor_text": anchor_text})
+}
+
+fn three_file_app() -> App {
+    app_with(vec![
+        file("src/a.rs", "    let x = 1;"),
+        file("src/b.rs", "    let y = 1;"),
+        file("src/c.rs", "    let z = 1;"),
+    ])
+    .0
+}
+
+/// Load `value` as the guide of `app` (the panel opens: first load).
+fn load_value(app: &mut App, value: serde_json::Value) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(&path, &value.to_string());
+    app.load_guide(path);
+    dir
+}
+
+/// A guide with everything the panel can show. C1 (3 stops, high risk by the judge) and C2 (1 stop).
+fn rich_guide() -> serde_json::Value {
+    serde_json::json!({
+        "guide_version": 1,
+        "producer": {"name": "judge", "model": "claude-sonnet-5-5",
+                     "created_at": "2026-01-02T13:40:12Z", "duration_s": 74},
+        "task": "Batch-insert records in one transaction",
+        "summary": "Service wraps writes in one transaction.",
+        "touches": ["dependency manifest"],
+        "checks": [
+            {"name": "cargo test -p store", "result": "pass", "detail": "212 passed"},
+            {"name": "clippy", "result": "fail"},
+            {"name": "e2e", "result": "not_run"}
+        ],
+        "judge_limits": ["did not run tests", "did not read generated code"],
+        "claims": ["All writes are atomic"],
+        "walkthrough": "First line\nSecond line",
+        "walkthrough_source": "author",
+        "chunks": [
+            {"id": "C1", "title": "Transactional batch", "risk": {"level": "high", "source": "judge"},
+             "ranges": [range("src/a.rs", "let x = 1;"), range("src/b.rs", "let y = 1;"),
+                        range("src/c.rs", "let z = 1;")]},
+            {"id": "C2", "title": "Processor delegates", "risk": {"level": "medium", "source": "judge"},
+             "ranges": [range("src/a.rs", "let x = 1;")]}
+        ],
+        "findings": [
+            {"id": "F1", "level": "attention", "title": "Possible panic", "file": "src/b.rs",
+             "line": 2, "chunk": "C1", "failure_scenario": "Partial payload panics"},
+            {"id": "F2", "level": "review", "title": "Worth a look", "file": "src/c.rs",
+             "line": 2, "chunk": "C1", "body": "Body text"},
+            {"id": "F3", "level": "checked", "title": "Fine", "file": "src/a.rs", "line": 2}
+        ]
+    })
+}
+
+fn rich_app() -> (App, tempfile::TempDir) {
+    let mut app = three_file_app();
+    let dir = load_value(&mut app, rich_guide());
+    (app, dir)
+}
+
+fn row_texts(app: &App, width: usize) -> Vec<String> {
+    app.guide_panel_rows(width)
+        .into_iter()
+        .map(|r| r.text)
+        .collect()
+}
+
+fn pos_of(rows: &[String], needle: &str) -> usize {
+    rows.iter()
+        .position(|r| r.contains(needle))
+        .unwrap_or_else(|| panic!("no row contains {needle:?}: {rows:#?}"))
+}
+
+#[test]
+fn panel_rows_show_task_summary_and_tour_in_order() {
+    let (app, _dir) = rich_app();
+    let rows = row_texts(&app, 100);
+    let task = pos_of(&rows, "Task");
+    let summary = pos_of(&rows, "Summary");
+    let touches = pos_of(&rows, "Touches");
+    let checks = pos_of(&rows, "Checks");
+    let limits = pos_of(
+        &rows,
+        "Not checked by judge: did not run tests \u{b7} did not read generated code",
+    );
+    let tour = pos_of(&rows, "Tour");
+    let c1 = pos_of(&rows, "C1");
+    let c2 = pos_of(&rows, "C2");
+    assert!(
+        task < summary && summary < touches && touches < checks,
+        "{rows:#?}"
+    );
+    assert!(
+        checks < limits && limits < tour && tour < c1 && c1 < c2,
+        "{rows:#?}"
+    );
+    assert_eq!(
+        rows[limits + 1],
+        "",
+        "a blank row before the tour: {rows:#?}"
+    );
+    assert!(rows[task].contains("Batch-insert records in one transaction"));
+    assert!(
+        rows[checks].contains("\u{2713} cargo test -p store (212 passed)"),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("\u{2717} clippy")),
+        "{rows:#?}"
+    );
+    assert!(rows.iter().any(|r| r.contains("\u{2013} e2e")), "{rows:#?}");
+    assert!(
+        rows[tour].contains("risk")
+            && rows[tour].contains("hunks")
+            && rows[tour].contains("findings")
+    );
+}
+
+#[test]
+fn rows_for_absent_data_are_omitted() {
+    let mut app = three_file_app();
+    let _dir = load_value(
+        &mut app,
+        serde_json::json!({"guide_version": 1, "chunks": [
+            {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
+    );
+    let rows = row_texts(&app, 100);
+    for absent in [
+        "Task",
+        "Summary",
+        "Touches",
+        "Checks",
+        "Not checked",
+        "Findings",
+        "Claims",
+        "Walkthrough",
+    ] {
+        assert!(
+            !rows.iter().any(|r| r.contains(absent)),
+            "{absent}: {rows:#?}"
+        );
+    }
+    assert!(rows[0].contains("Tour"), "tour is the first row: {rows:#?}");
+}
+
+#[test]
+fn tour_row_shows_risk_letter_source_and_hunk_counts() {
+    let (app, _dir) = rich_app();
+    let rows = row_texts(&app, 100);
+    let c1 = &rows[pos_of(&rows, "C1")];
+    assert!(c1.contains("Transactional batch"), "{c1}");
+    assert!(c1.contains("H judge"), "{c1}");
+    assert!(c1.contains("0/3"), "{c1}");
+    assert!(c1.contains("\u{25b2}1 \u{25b3}1"), "{c1}");
+    let c2 = &rows[pos_of(&rows, "C2")];
+    assert!(c2.contains("M judge") && c2.contains("0/1"), "{c2}");
+}
+
+#[test]
+fn approved_chunk_row_shows_check_after_hunk_count() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_seen = true;
+    press(&mut app, KeyCode::Esc);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    let rows = row_texts(&app, 100);
+    // C1 spans a, b and c; its approval reviews all three hunks, and C2 is the hunk on a.rs they share.
+    assert!(
+        rows[pos_of(&rows, "C1")].contains("3/3 \u{2713}"),
+        "{rows:#?}"
+    );
+    assert!(
+        rows[pos_of(&rows, "C2")].contains("1/1 \u{2713}"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn implicit_chunk_row_shows_question_mark() {
+    let mut app = three_file_app();
+    let _dir = load_value(
+        &mut app,
+        serde_json::json!({"guide_version": 1, "chunks": [
+            {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
+    );
+    let rows = row_texts(&app, 100);
+    let implicit = &rows[pos_of(&rows, "Not in any chunk")];
+    assert!(implicit.contains('\u{2014}'), "{implicit}");
+    assert!(implicit.contains('?'), "{implicit}");
+    assert!(implicit.contains("0/2"), "{implicit}");
+}
+
+#[test]
+fn header_says_model_opinions_not_verdicts() {
+    let (app, _dir) = rich_app();
+    let (left, right) = app.guide_panel_title(120);
+    assert_eq!(
+        left,
+        " Guide \u{b7} judge claude-sonnet-5-5 \u{b7} 13:40 \u{b7} 74s \u{b7} model opinions, not verdicts "
+    );
+    assert_eq!(right, " 0/2 approved ");
+    let mut bare = three_file_app();
+    let _dir = load_value(
+        &mut bare,
+        serde_json::json!({"guide_version": 1, "chunks": [
+            {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
+    );
+    let (left, _) = bare.guide_panel_title(120);
+    assert!(left.contains("judge unknown model"), "{left}");
+    assert!(left.contains("model opinions, not verdicts"), "{left}");
+}
+
+fn select(app: &mut App, target: PanelTarget) {
+    app.guide.panel_sel = Some(target);
+}
+
+#[test]
+fn walkthrough_collapsed_then_expands() {
+    let (mut app, _dir) = rich_app();
+    let rows = row_texts(&app, 100);
+    let at = pos_of(&rows, "Walkthrough (author, 2 lines)");
+    assert!(
+        !rows.iter().any(|r| r.contains("Second line")),
+        "collapsed: {rows:#?}"
+    );
+    select(&mut app, PanelTarget::Toggle(PanelSection::Walkthrough));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.input_mode,
+        InputMode::Guide,
+        "expanding keeps the panel open"
+    );
+    let rows = row_texts(&app, 100);
+    assert!(rows[at].starts_with('\u{25be}'), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("First line")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("Second line")), "{rows:#?}");
+    press(&mut app, KeyCode::Enter);
+    let rows = row_texts(&app, 100);
+    assert!(
+        !rows.iter().any(|r| r.contains("Second line")),
+        "collapsed again: {rows:#?}"
+    );
+}
+
+#[test]
+fn collapsed_sections_hint_enter_to_expand() {
+    let (app, _dir) = rich_app();
+    let rows = row_texts(&app, 100);
+    let findings = &rows[pos_of(&rows, "Findings (3)")];
+    assert!(
+        findings.contains("\u{25b2}1 \u{25b3}1 \u{2713}1"),
+        "{findings}"
+    );
+    assert!(findings.contains("Enter to expand"), "{findings}");
+    assert!(rows.iter().any(|r| r.contains("Claims (1)")), "{rows:#?}");
+}
+
+#[test]
+fn enter_on_chunk_closes_panel_and_jumps_to_first_unreviewed_stop() {
+    let (mut app, _dir) = rich_app();
+    assert_eq!(app.input_mode, InputMode::Guide);
+    // Review C1's first stop (a.rs), so its first unreviewed stop is b.rs.
+    let key_a = app.diff_files[0].hunk_review_key(0).unwrap();
+    app.session
+        .get_file_mut(&PathBuf::from("src/a.rs"))
+        .unwrap()
+        .reviewed_hunks
+        .insert(key_a);
+    app.rebuild_annotations();
+    select(&mut app, PanelTarget::Chunk(0));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(
+        cursor_hunk(&app),
+        Some((1, 0)),
+        "lands on b.rs, the first unreviewed stop"
+    );
+    assert_eq!(app.guide.tour_pos, Some(1), "the bookmark follows");
+}
+
+#[test]
+fn enter_on_chunk_with_everything_reviewed_goes_to_its_first_stop() {
+    let (mut app, _dir) = rich_app();
+    press(&mut app, KeyCode::Esc);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    app.input_mode = InputMode::Normal;
+    app.toggle_guide_panel();
+    select(&mut app, PanelTarget::Chunk(1));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(
+        app.guide.tour_pos,
+        Some(3),
+        "C2's only stop is tour index 3"
+    );
+}
+
+#[test]
+fn j_k_move_between_rows_with_targets() {
+    let (mut app, _dir) = rich_app();
+    assert_eq!(app.guide.panel_sel, Some(PanelTarget::Chunk(0)));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.guide.panel_sel, Some(PanelTarget::Chunk(1)));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        app.guide.panel_sel,
+        Some(PanelTarget::Toggle(PanelSection::Findings))
+    );
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(
+        app.guide.panel_sel,
+        Some(PanelTarget::Chunk(0)),
+        "stops at the first target"
+    );
+}
+
+#[test]
+fn opens_on_first_load_not_on_reload() {
+    let mut app = three_file_app();
+    assert_ne!(app.input_mode, InputMode::Guide);
+    let dir = load_value(&mut app, rich_guide());
+    assert_eq!(
+        app.input_mode,
+        InputMode::Guide,
+        "first load opens the panel"
+    );
+    press(&mut app, KeyCode::Esc);
+    app.reload_guide();
+    assert_eq!(
+        app.input_mode,
+        InputMode::Normal,
+        "a reload does not reopen it"
+    );
+    app.load_guide(dir.path().join("guide.json"));
+    assert_eq!(
+        app.input_mode,
+        InputMode::Normal,
+        "nor does a later :guide load"
+    );
+}
+
+#[test]
+fn failed_first_load_does_not_use_up_the_opening() {
+    let mut app = three_file_app();
+    app.load_guide(PathBuf::from("/nonexistent/guide.json"));
+    assert_eq!(app.input_mode, InputMode::Normal);
+    let _dir = load_value(&mut app, rich_guide());
+    assert_eq!(app.input_mode, InputMode::Guide);
+}
+
+#[test]
+fn esc_and_leader_g_close_panel() {
+    let (mut app, _dir) = rich_app();
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    press(&mut app, KeyCode::Char(';'));
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.input_mode, InputMode::Guide, ";g opens");
+    press(&mut app, KeyCode::Char(';'));
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.input_mode, InputMode::Normal, ";g closes");
+    app.toggle_guide_panel();
+    press(&mut app, KeyCode::Char('q'));
+    assert_eq!(app.input_mode, InputMode::Normal, "q closes");
+    app.run_guide_command("");
+    assert_eq!(app.input_mode, InputMode::Guide, "bare :guide opens");
+    app.run_guide_command("");
+    assert_eq!(app.input_mode, InputMode::Normal, "bare :guide closes");
+}
+
+#[test]
+fn leader_g_does_nothing_without_a_guide_or_with_decorations_off() {
+    let mut app = three_file_app();
+    press(&mut app, KeyCode::Char(';'));
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.input_mode, InputMode::Normal);
+    let _dir = load_value(&mut app, rich_guide());
+    press(&mut app, KeyCode::Esc);
+    app.run_guide_command("off");
+    press(&mut app, KeyCode::Char(';'));
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.input_mode, InputMode::Normal);
+}
+
+#[test]
+fn bare_guide_without_a_guide_warns() {
+    let mut app = three_file_app();
+    app.run_guide_command("");
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(message(&app), "guide: none loaded (use :guide load <path>)");
+}
+
+#[test]
+fn panel_rows_fit_width_40() {
+    use unicode_width::UnicodeWidthStr;
+    let mut app = three_file_app();
+    let mut g = rich_guide();
+    g["task"] = "\u{4e2d}\u{6587}\u{4efb}\u{52a1}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}".into();
+    g["chunks"][0]["title"] = "\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{975e}\u{5e38}\u{957f}\u{7684}\u{6807}\u{9898}\u{ff0c}\u{5305}\u{542b}\u{5bbd}\u{5b57}\u{7b26}\u{ff0c}\u{9700}\u{8981}\u{622a}\u{65ad}".into();
+    g["findings"][0]["title"] =
+        "Possible panic on a very long partial payload title that cannot fit".into();
+    g["walkthrough"] = "\u{4e2d}\u{6587}\u{884c}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\u{5f88}\u{957f}\n\nshort".into();
+    let _dir = load_value(&mut app, g);
+    app.guide.panel_expanded = vec![
+        PanelSection::Findings,
+        PanelSection::Claims,
+        PanelSection::Unanchored,
+        PanelSection::Walkthrough,
+    ];
+    for width in [1, 5, 12, 20, 40] {
+        for row in app.guide_panel_rows(width) {
+            assert!(row.text.width() <= width, "width {width}: {:?}", row.text);
+        }
+    }
+    let rows = row_texts(&app, 40);
+    assert!(rows[pos_of(&rows, "C1")].contains('\u{2026}'), "{rows:#?}");
+    let (l, r) = app.guide_panel_title(38);
+    assert!(l.width() + r.width() <= 38, "{l:?} {r:?}");
+}
+
+#[test]
+fn findings_section_lists_level_location_and_title() {
+    let (mut app, _dir) = rich_app();
+    select(&mut app, PanelTarget::Toggle(PanelSection::Findings));
+    press(&mut app, KeyCode::Enter);
+    let rows = row_texts(&app, 100);
+    let f1 = pos_of(&rows, "\u{25b2} F1 src/b.rs:2 Possible panic");
+    assert_eq!(
+        rows[f1 + 1].trim(),
+        "Partial payload panics",
+        "the failure scenario sits indented below"
+    );
+    assert!(rows[f1 + 1].starts_with("      "), "{rows:#?}");
+    let f2 = pos_of(&rows, "\u{25b3} F2 src/c.rs:2 Worth a look");
+    assert_eq!(
+        rows[f2 + 1].trim(),
+        "Body text",
+        "the body when there is no failure scenario"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("\u{2713} F3 src/a.rs:2 Fine")),
+        "{rows:#?}"
+    );
+    // Finding rows are selectable; the indented detail is not.
+    let targets: Vec<_> = app
+        .guide_panel_rows(100)
+        .iter()
+        .filter_map(|r| r.target)
+        .collect();
+    assert!(
+        targets.contains(&PanelTarget::Finding(0)) && targets.contains(&PanelTarget::Finding(2))
+    );
+}
+
+#[test]
+fn enter_on_finding_jumps_to_its_line() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_expanded = vec![PanelSection::Findings];
+    select(&mut app, PanelTarget::Finding(1));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    match app.line_annotations.get(app.diff_state.cursor_line) {
+        Some(AnnotatedLine::DiffLine {
+            file_idx,
+            new_lineno,
+            ..
+        })
+        | Some(AnnotatedLine::SideBySideLine {
+            file_idx,
+            new_lineno,
+            ..
+        }) => {
+            assert_eq!(*file_idx, 2, "F2 is in src/c.rs");
+            assert_eq!(*new_lineno, Some(2));
+        }
+        other => panic!("cursor is not on the finding's line: {other:?}"),
+    }
+}
+
+#[test]
+fn enter_on_unanchored_finding_warns_and_stays() {
+    let mut app = three_file_app();
+    let mut g = rich_guide();
+    g["findings"][0]["file"] = "src/gone.rs".into();
+    let _dir = load_value(&mut app, g);
+    app.guide.panel_expanded = vec![PanelSection::Findings];
+    select(&mut app, PanelTarget::Finding(0));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_mode, InputMode::Guide);
+    assert!(message(&app).contains("F1"), "{}", message(&app));
+}
+
+#[test]
+fn tour_key_in_panel_closes_it_and_continues() {
+    let (mut app, _dir) = rich_app();
+    press(&mut app, KeyCode::Char('>'));
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(
+        cursor_hunk(&app),
+        Some((0, 0)),
+        "no bookmark: the first stop"
+    );
+    assert_eq!(app.guide.tour_pos, Some(0));
+}
+
+#[test]
+fn panel_scrolls_with_ctrl_d_and_wheel() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_viewport = 10;
+    press_ctrl(&mut app, 'd');
+    assert_eq!(app.guide.panel_scroll, 5);
+    press_ctrl(&mut app, 'u');
+    assert_eq!(app.guide.panel_scroll, 0);
+    app.handle_guide_panel_action(Action::MouseScrollDown(3));
+    assert_eq!(app.guide.panel_scroll, 3);
+}
+
+#[test]
+fn panel_draws_in_place_of_the_diff() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let (mut app, _dir) = rich_app();
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    let screen: String = (0..30)
+        .map(|y| {
+            (0..120)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect();
+    assert!(screen.contains("model opinions, not verdicts"), "{screen}");
+    assert!(screen.contains("0/2 approved"), "{screen}");
+    assert!(
+        screen.contains("\u{25b8} C1"),
+        "the selected chunk row has the marker: {screen}"
+    );
+    assert!(
+        screen.contains("j/k move \u{b7} Enter go/expand \u{b7} > continue tour \u{b7} Esc close"),
+        "{screen}"
+    );
+    assert!(screen.contains(" GUIDE "), "mode chip: {screen}");
+}
+
+#[test]
+fn hint_line_adds_leader_g() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.message = None;
+    assert!(
+        status_line(&app).contains("> next stop \u{b7} a approve \u{b7} ;g guide"),
+        "{}",
+        status_line(&app)
+    );
+}
+
+#[test]
+fn panel_hint_names_its_keys() {
+    let (mut app, _) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(&path, &two_chunks());
+    app.load_guide(path);
+    app.message = None;
+    assert!(
+        status_line(&app)
+            .contains("j/k move \u{b7} \u{21b5} go/expand \u{b7} > tour \u{b7} esc close"),
+        "{}",
+        status_line(&app)
+    );
 }

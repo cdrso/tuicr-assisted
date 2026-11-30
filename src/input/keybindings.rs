@@ -8,6 +8,12 @@ pub enum GuideAction {
     NextStop,
     PrevStop,
     Approve,
+    TogglePanel,
+    PanelDown,
+    PanelUp,
+    PanelEnter,
+    PanelScrollDown,
+    PanelScrollUp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +225,9 @@ pub fn map_key_to_action_with_q_quits(
             action => action,
         },
         InputMode::Summary => map_summary_mode(key),
+        InputMode::Guide => {
+            crate::input::guide_keys::map_guide_panel_key(key, leader_key).unwrap_or(Action::None) // guide:
+        }
         InputMode::Confirm => map_confirm_mode(key),
         InputMode::CommitSelect => map_commit_select_mode_with_q_quits(key, q_quits),
         InputMode::VisualSelect => map_visual_mode_with_q_quits(key, q_quits),

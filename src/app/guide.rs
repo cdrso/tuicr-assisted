@@ -33,6 +33,31 @@ pub struct GuideHeaderRow {
     pub risk: Option<crate::guide::model::Level>,
 }
 
+/// What Enter does on a selectable panel row (SPEC §8.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelTarget {
+    /// Position in `anchored.chunks`.
+    Chunk(usize),
+    /// Index in `guide.findings`.
+    Finding(usize),
+    Toggle(PanelSection),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelSection {
+    Findings,
+    Walkthrough,
+    Claims,
+    Unanchored,
+}
+
+/// One row of the Guide panel, already fitted to the panel width.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelRow {
+    pub text: String,
+    pub target: Option<PanelTarget>,
+}
+
 /// What `App` keeps about the guide. `path` is `None` when no guide was ever requested.
 #[derive(Debug)]
 pub struct GuideState {
@@ -44,6 +69,17 @@ pub struct GuideState {
     pub tour_pos: Option<usize>,
     /// `:guide off` turns this false; the plain diff returns (P1).
     pub decorations: bool,
+    /// The panel auto-opens on the first successful load of the session only (SPEC P8).
+    pub panel_seen: bool,
+    /// Selected panel row, by target so it survives width changes and reloads.
+    pub panel_sel: Option<PanelTarget>,
+    pub panel_scroll: usize,
+    /// Scroll the selection into view on the next render (set by moves, cleared by wheel scrolling).
+    pub panel_follow: bool,
+    pub panel_viewport: usize,
+    /// Width the panel was last rendered at; key handling lays rows out at this width.
+    pub panel_width: usize,
+    pub panel_expanded: Vec<PanelSection>,
     /// (mtime, len) of the guide file at the last read attempt; `None` when it could not be read.
     stamp: Option<(SystemTime, u64)>,
     last_poll: Option<Instant>,
@@ -57,6 +93,13 @@ impl Default for GuideState {
             error: None,
             tour_pos: None,
             decorations: true,
+            panel_seen: false,
+            panel_sel: None,
+            panel_scroll: 0,
+            panel_follow: true,
+            panel_viewport: 0,
+            panel_width: 80,
+            panel_expanded: Vec::new(),
             stamp: None,
             last_poll: None,
         }
@@ -215,6 +258,13 @@ impl App {
                 self.guide.error = None;
                 self.install_guide(parsed);
                 self.warn_about_guide_warnings();
+                // P8: orientation first. Only the first successful load of the session opens the panel.
+                if !self.guide.panel_seen {
+                    self.guide.panel_seen = true;
+                    if self.input_mode == InputMode::Normal {
+                        self.open_guide_panel();
+                    }
+                }
             }
             Err(e) => {
                 // D23: a failed load keeps the current guide (and the path it watches); only with no guide
@@ -529,6 +579,12 @@ impl App {
             crate::input::GuideAction::NextStop => self.guide_next_stop(),
             crate::input::GuideAction::PrevStop => self.guide_prev_stop(),
             crate::input::GuideAction::Approve => self.guide_approve_current_chunk(),
+            crate::input::GuideAction::TogglePanel => self.toggle_guide_panel(),
+            crate::input::GuideAction::PanelDown => self.guide_panel_move(true),
+            crate::input::GuideAction::PanelUp => self.guide_panel_move(false),
+            crate::input::GuideAction::PanelEnter => self.guide_panel_enter(),
+            crate::input::GuideAction::PanelScrollDown => self.guide_panel_scroll(true, None),
+            crate::input::GuideAction::PanelScrollUp => self.guide_panel_scroll(false, None),
         }
     }
 
@@ -770,7 +826,7 @@ impl App {
             .is_some_and(|l| !l.anchored.chunks[chunk_pos].stops.is_empty())
     }
 
-    /// `:guide` and its subcommands (SPEC §8.2). Bare `:guide` shows the status until the panel exists.
+    /// `:guide` and its subcommands (SPEC §8.2). Bare `:guide` toggles the Guide panel.
     pub fn run_guide_command(&mut self, args: &str) {
         let args = args.trim();
         let (word, rest) = match args.split_once(char::is_whitespace) {
@@ -778,12 +834,7 @@ impl App {
             None => (args, ""),
         };
         match (word, rest) {
-            ("", _) => {
-                let text = self
-                    .guide_status_text()
-                    .unwrap_or_else(|| "guide: none loaded (use :guide load <path>)".to_string());
-                self.set_message(text);
-            }
+            ("", _) => self.toggle_guide_panel(),
             ("load", path) if !path.is_empty() => self.load_guide(PathBuf::from(path)),
             ("load", _) => self.set_warning("usage: :guide load <path>"),
             ("reload", "") => self.reload_guide(),
@@ -839,6 +890,590 @@ impl App {
             text.push_str(&format!(" \u{b7} {unanchored} unanchored"));
         }
         Some(text)
+    }
+}
+
+// ---- Guide panel (SPEC §8.3) ----
+
+const PANEL_LABEL_W: usize = 10;
+const PANEL_RISK_W: usize = 12;
+const PANEL_HUNKS_W: usize = 8;
+
+/// `text` word-wrapped after `prefix` (first row) and `indent` spaces (later rows), at most `max_rows` rows,
+/// the last one ending in `…` when cut. Every row fits `width` cells.
+fn wrap_block(
+    prefix: &str,
+    indent: usize,
+    text: &str,
+    width: usize,
+    max_rows: usize,
+) -> Vec<String> {
+    use unicode_width::UnicodeWidthStr;
+    let width = width.max(1);
+    let first_w = width.saturating_sub(prefix.width()).max(1);
+    let rest_w = width.saturating_sub(indent).max(1);
+    let mut rows: Vec<String> = Vec::new();
+    // Wrap at the narrower budget so one pass serves both the first and the following rows.
+    for (i, r) in wrap_cells(text, first_w.min(rest_w))
+        .into_iter()
+        .enumerate()
+    {
+        let lead = if i == 0 {
+            prefix.to_string()
+        } else {
+            " ".repeat(indent)
+        };
+        rows.push(fit_cells(&format!("{lead}{r}"), width, false));
+    }
+    if rows.is_empty() {
+        rows.push(fit_cells(prefix.trim_end(), width, false));
+    }
+    if rows.len() > max_rows {
+        rows.truncate(max_rows);
+        if let Some(last) = rows.last_mut() {
+            *last = fit_cells(&format!("{last}\u{2026}"), last.width().max(1), true);
+        }
+    }
+    rows
+}
+
+fn finding_symbol(level: crate::guide::model::FindingLevel) -> char {
+    use crate::guide::model::FindingLevel;
+    match level {
+        FindingLevel::Attention => '\u{25b2}',
+        FindingLevel::Review => '\u{25b3}',
+        FindingLevel::Checked => '\u{2713}',
+    }
+}
+
+/// `▲1 △1 ✓1`, zero counts left out.
+fn finding_counts<'a>(levels: impl Iterator<Item = &'a crate::guide::model::Finding>) -> String {
+    use crate::guide::model::FindingLevel;
+    let (mut a, mut r, mut c) = (0, 0, 0);
+    for f in levels {
+        match f.level {
+            FindingLevel::Attention => a += 1,
+            FindingLevel::Review => r += 1,
+            FindingLevel::Checked => c += 1,
+        }
+    }
+    [('\u{25b2}', a), ('\u{25b3}', r), ('\u{2713}', c)]
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(s, n)| format!("{s}{n}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl App {
+    /// Open the panel when closed, close it when open (`;g`, bare `:guide`).
+    pub fn toggle_guide_panel(&mut self) {
+        if self.input_mode == InputMode::Guide {
+            self.close_guide_panel();
+        } else if !self.guide_loaded() {
+            self.set_warning("guide: none loaded (use :guide load <path>)");
+        } else if self.input_mode == InputMode::Normal {
+            self.open_guide_panel();
+        }
+    }
+
+    fn open_guide_panel(&mut self) {
+        self.input_mode = InputMode::Guide;
+        self.guide.panel_scroll = 0;
+        self.guide.panel_follow = true;
+        self.guide_panel_fix_selection();
+    }
+
+    fn close_guide_panel(&mut self) {
+        if self.input_mode == InputMode::Guide {
+            self.input_mode = InputMode::Normal;
+        }
+    }
+
+    /// Keep the selection on a row that exists (after a reload or a collapse); default to the first target.
+    pub(crate) fn guide_panel_fix_selection(&mut self) {
+        let rows = self.guide_panel_rows(self.guide.panel_width);
+        let valid = self
+            .guide
+            .panel_sel
+            .is_some_and(|s| rows.iter().any(|r| r.target == Some(s)));
+        if !valid {
+            self.guide.panel_sel = rows.iter().find_map(|r| r.target);
+        }
+    }
+
+    pub fn handle_guide_panel_action(&mut self, action: crate::input::Action) {
+        use crate::input::Action;
+        match action {
+            // `>` closes the panel and continues the tour (SPEC §8.3).
+            Action::Guide(crate::input::GuideAction::NextStop) => {
+                self.close_guide_panel();
+                self.guide_next_stop();
+            }
+            Action::Guide(a) => self.handle_guide_action(a),
+            Action::ExitMode => self.close_guide_panel(),
+            Action::MouseScrollDown(n) => self.guide_panel_scroll(true, Some(n)),
+            Action::MouseScrollUp(n) => self.guide_panel_scroll(false, Some(n)),
+            _ => {}
+        }
+    }
+
+    fn guide_panel_move(&mut self, down: bool) {
+        let rows = self.guide_panel_rows(self.guide.panel_width);
+        let targets: Vec<PanelTarget> = rows.iter().filter_map(|r| r.target).collect();
+        if targets.is_empty() {
+            return;
+        }
+        let cur = self
+            .guide
+            .panel_sel
+            .and_then(|s| targets.iter().position(|t| *t == s));
+        let next = match (cur, down) {
+            (Some(i), true) => (i + 1).min(targets.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+            (None, _) => 0,
+        };
+        self.guide.panel_sel = Some(targets[next]);
+        self.guide.panel_follow = true;
+    }
+
+    /// `lines: None` scrolls half a page (Ctrl-d / Ctrl-u). The renderer clamps the offset.
+    fn guide_panel_scroll(&mut self, down: bool, lines: Option<usize>) {
+        let n = lines.unwrap_or((self.guide.panel_viewport / 2).max(1));
+        self.guide.panel_scroll = if down {
+            self.guide.panel_scroll.saturating_add(n)
+        } else {
+            self.guide.panel_scroll.saturating_sub(n)
+        };
+        self.guide.panel_follow = false;
+    }
+
+    fn guide_panel_enter(&mut self) {
+        match self.guide.panel_sel {
+            Some(PanelTarget::Chunk(ci)) => self.guide_panel_go_chunk(ci),
+            Some(PanelTarget::Finding(fi)) => self.guide_panel_go_finding(fi),
+            Some(PanelTarget::Toggle(section)) => {
+                if let Some(at) = self.guide.panel_expanded.iter().position(|s| *s == section) {
+                    self.guide.panel_expanded.remove(at);
+                } else {
+                    self.guide.panel_expanded.push(section);
+                }
+                self.guide.panel_follow = true;
+            }
+            None => {}
+        }
+    }
+
+    /// Enter on a chunk: its first unreviewed stop, else its first stop, through `guide_land_on` (D27).
+    fn guide_panel_go_chunk(&mut self, chunk_pos: usize) {
+        let tour = self.guide_tour();
+        let Some(stops) = self
+            .guide
+            .loaded
+            .as_ref()
+            .and_then(|l| l.anchored.chunks.get(chunk_pos))
+            .map(|c| c.stops.clone())
+        else {
+            return;
+        };
+        if stops.is_empty() {
+            self.set_message("guide: no stops in this chunk");
+            return;
+        }
+        let si = stops
+            .iter()
+            .position(|s| !self.guide_stop_reviewed(s))
+            .unwrap_or(0);
+        let tour_idx = tour.iter().position(|&(c, s)| c == chunk_pos && s == si);
+        self.close_guide_panel();
+        match self.guide_land_on(&stops[si]) {
+            Ok(()) => self.guide.tour_pos = tour_idx,
+            Err(msg) => self.set_message(msg),
+        }
+    }
+
+    /// Enter on a finding: reach its hunk, then the row whose line number matches on the finding's side.
+    fn guide_panel_go_finding(&mut self, finding_idx: usize) {
+        use crate::guide::model::Side;
+        let Some(loaded) = &self.guide.loaded else {
+            return;
+        };
+        let Some(finding) = loaded.guide.findings.get(finding_idx).cloned() else {
+            return;
+        };
+        let Some(anchored) = loaded
+            .anchored
+            .findings
+            .iter()
+            .find(|f| f.finding_idx == finding_idx)
+            .cloned()
+        else {
+            self.set_warning(format!("{} is not anchored to the diff", finding.id));
+            return;
+        };
+        self.close_guide_panel();
+        let stop = crate::guide::anchor::Stop {
+            path: anchored.path.clone(),
+            hunk_idx: Some(anchored.hunk_idx),
+        };
+        if let Err(msg) = self.guide_land_on(&stop) {
+            self.set_message(msg);
+            return;
+        }
+        let Some(file_idx) = self
+            .diff_files
+            .iter()
+            .position(|f| f.display_path() == &anchored.path)
+        else {
+            return;
+        };
+        let row = self.line_annotations.iter().position(|a| {
+            let (fi, old, new) = match a {
+                AnnotatedLine::DiffLine {
+                    file_idx,
+                    old_lineno,
+                    new_lineno,
+                    ..
+                }
+                | AnnotatedLine::SideBySideLine {
+                    file_idx,
+                    old_lineno,
+                    new_lineno,
+                    ..
+                } => (*file_idx, *old_lineno, *new_lineno),
+                _ => return false,
+            };
+            fi == file_idx
+                && match finding.side {
+                    Side::New => new == Some(finding.line),
+                    Side::Old => old == Some(finding.line),
+                }
+        });
+        if let Some(row) = row {
+            self.move_cursor_to_annotation(row);
+        }
+    }
+
+    /// Left and right parts of the panel's border title; both fit `width` cells together.
+    pub fn guide_panel_title(&self, width: usize) -> (String, String) {
+        use unicode_width::UnicodeWidthStr;
+        let Some(loaded) = &self.guide.loaded else {
+            return (String::new(), String::new());
+        };
+        let producer = loaded.guide.producer.as_ref();
+        let model = producer
+            .and_then(|p| p.model.as_deref())
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or("unknown model");
+        let mut left = format!(" Guide \u{b7} judge {model}");
+        // HH:MM of `created_at` (ISO 8601: the text after the `T`).
+        if let Some(hhmm) = producer
+            .and_then(|p| p.created_at.as_deref())
+            .and_then(|t| t.split_once('T'))
+            .map(|(_, time)| time.chars().take(5).collect::<String>())
+            .filter(|t| t.len() == 5 && t.as_bytes()[2] == b':')
+        {
+            left.push_str(&format!(" \u{b7} {hhmm}"));
+        }
+        if let Some(d) = producer.and_then(|p| p.duration_s) {
+            left.push_str(&format!(" \u{b7} {}s", d.round() as i64));
+        }
+        left.push_str(" \u{b7} model opinions, not verdicts ");
+        let (approved, total) = self.guide_approved_counts();
+        let right = format!(" {approved}/{total} approved ");
+        if left.width() + right.width() <= width {
+            (left, right)
+        } else if width > right.width() + 8 {
+            (fit_cells(&left, width - right.width(), true), right)
+        } else {
+            (fit_cells(&left, width, true), String::new())
+        }
+    }
+
+    /// The panel body, top to bottom (SPEC §8.3). Pure; every row fits `width` cells.
+    pub fn guide_panel_rows(&self, width: usize) -> Vec<PanelRow> {
+        use crate::guide::model::{CheckResult, Level, Source};
+        use unicode_width::UnicodeWidthStr;
+        let Some(loaded) = &self.guide.loaded else {
+            return Vec::new();
+        };
+        let g = &loaded.guide;
+        let w = width.max(1);
+        let mut rows: Vec<PanelRow> = Vec::new();
+        let plain = |rows: &mut Vec<PanelRow>, text: String| {
+            rows.push(PanelRow {
+                text: fit_cells(&text, w, true),
+                target: None,
+            });
+        };
+        let block = |rows: &mut Vec<PanelRow>, label: &str, text: &str| {
+            let prefix = format!("{label:<PANEL_LABEL_W$}");
+            for text in wrap_block(&prefix, PANEL_LABEL_W, text, w, 3) {
+                rows.push(PanelRow { text, target: None });
+            }
+        };
+        if let Some(task) = g.task.as_deref().filter(|t| !t.trim().is_empty()) {
+            block(&mut rows, "Task", task);
+        }
+        if let Some(summary) = g.summary.as_deref().filter(|t| !t.trim().is_empty()) {
+            block(&mut rows, "Summary", summary);
+        }
+        if !g.touches.is_empty() {
+            block(&mut rows, "Touches", &g.touches.join(" \u{b7} "));
+        }
+        for (i, c) in g.checks.iter().enumerate() {
+            let mark = match c.result {
+                CheckResult::Pass => '\u{2713}',
+                CheckResult::Fail => '\u{2717}',
+                CheckResult::NotRun => '\u{2013}',
+            };
+            let detail = c
+                .detail
+                .as_deref()
+                .filter(|d| !d.trim().is_empty())
+                .map_or(String::new(), |d| format!(" ({})", d.trim()));
+            let label = if i == 0 { "Checks" } else { "" };
+            plain(
+                &mut rows,
+                format!("{label:<PANEL_LABEL_W$}{mark} {}{detail}", c.name),
+            );
+        }
+        if !g.judge_limits.is_empty() {
+            for text in wrap_block(
+                "Not checked by judge: ",
+                2,
+                &g.judge_limits.join(" \u{b7} "),
+                w,
+                3,
+            ) {
+                rows.push(PanelRow { text, target: None });
+            }
+        }
+
+        // Tour.
+        let chunk_count = loaded.anchored.chunks.len();
+        if chunk_count > 0 {
+            if !rows.is_empty() {
+                plain(&mut rows, String::new());
+            }
+            struct TourRow {
+                id: String,
+                title: String,
+                risk: String,
+                hunks: String,
+                findings: String,
+            }
+            let mut tour: Vec<TourRow> = Vec::new();
+            for (pos, ac) in loaded.anchored.chunks.iter().enumerate() {
+                let gc = ac.chunk_idx.and_then(|i| g.chunks.get(i));
+                let risk = gc
+                    .and_then(|c| c.risk.as_ref())
+                    .map_or("?".to_string(), |r| {
+                        let letter = match r.level {
+                            Level::High => "H",
+                            Level::Medium => "M",
+                            Level::Low => "L",
+                        };
+                        let source = match r.source {
+                            Source::Judge => "judge",
+                            Source::Author => "author",
+                            Source::Heuristic => "heuristic",
+                            Source::Human => "human",
+                        };
+                        format!("{letter} {source}")
+                    });
+                let reviewed = ac
+                    .stops
+                    .iter()
+                    .filter(|s| self.guide_stop_reviewed(s))
+                    .count();
+                let check = if self.guide_chunk_approved(pos) {
+                    " \u{2713}"
+                } else {
+                    ""
+                };
+                let in_chunk =
+                    g.findings
+                        .iter()
+                        .enumerate()
+                        .filter(|(fi, f)| match (&f.chunk, gc) {
+                            (Some(id), Some(c)) => *id == c.id,
+                            (Some(_), None) => false,
+                            (None, _) => loaded.anchored.findings.iter().any(|af| {
+                                af.finding_idx == *fi
+                                    && ac.stops.iter().any(|s| {
+                                        s.path == af.path && s.hunk_idx == Some(af.hunk_idx)
+                                    })
+                            }),
+                        });
+                tour.push(TourRow {
+                    id: self.guide_chunk_id(pos),
+                    title: gc
+                        .map_or("Not in any chunk", |c| c.title.as_str())
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    risk,
+                    hunks: format!("{reviewed}/{}{check}", ac.stops.len()),
+                    findings: finding_counts(in_chunk.map(|(_, f)| f)),
+                });
+            }
+            let id_w = tour.iter().map(|t| t.id.width()).max().unwrap_or(1).max(2);
+            let find_w = tour
+                .iter()
+                .map(|t| t.findings.width())
+                .max()
+                .unwrap_or(0)
+                .max("findings".len());
+            let right_w = PANEL_RISK_W + PANEL_HUNKS_W + find_w;
+            let left_w = w.saturating_sub(right_w + 1);
+            let compose = |left: String, risk: &str, hunks: &str, findings: &str| {
+                let left = fit_cells(&left, left_w, true);
+                let pad = " ".repeat(left_w.saturating_sub(left.width()) + 1);
+                let right = format!("{risk:<PANEL_RISK_W$}{hunks:<PANEL_HUNKS_W$}{findings}");
+                fit_cells(
+                    format!("{left}{pad}{}", right.trim_end()).trim_end(),
+                    w,
+                    true,
+                )
+            };
+            rows.push(PanelRow {
+                text: compose("  Tour".to_string(), "risk", "hunks", "findings"),
+                target: None,
+            });
+            for (pos, t) in tour.iter().enumerate() {
+                rows.push(PanelRow {
+                    text: compose(
+                        format!("  {:<id_w$}  {}", t.id, t.title),
+                        &t.risk,
+                        &t.hunks,
+                        &t.findings,
+                    ),
+                    target: Some(PanelTarget::Chunk(pos)),
+                });
+            }
+        }
+
+        // Collapsible sections.
+        let open = |s: PanelSection| self.guide.panel_expanded.contains(&s);
+        let section =
+            |rows: &mut Vec<PanelRow>, s: PanelSection, name: &str, summary: &str, hint: &str| {
+                let (mark, tail) = if open(s) {
+                    ('\u{25be}', String::new())
+                } else {
+                    ('\u{25b8}', hint.to_string())
+                };
+                let sep = if summary.is_empty() { "" } else { "  " };
+                rows.push(PanelRow {
+                    text: fit_cells(&format!("{mark} {name}{sep}{summary}{tail}"), w, true),
+                    target: Some(PanelTarget::Toggle(s)),
+                });
+            };
+        if !g.findings.is_empty() {
+            section(
+                &mut rows,
+                PanelSection::Findings,
+                &format!("Findings ({})", g.findings.len()),
+                &finding_counts(g.findings.iter()),
+                " \u{2014} Enter to expand",
+            );
+            if open(PanelSection::Findings) {
+                for (fi, f) in g.findings.iter().enumerate() {
+                    rows.push(PanelRow {
+                        text: fit_cells(
+                            &format!(
+                                "  {} {} {}:{} {}",
+                                finding_symbol(f.level),
+                                f.id,
+                                f.file,
+                                f.line,
+                                f.title
+                            ),
+                            w,
+                            true,
+                        ),
+                        target: Some(PanelTarget::Finding(fi)),
+                    });
+                    let detail = if f.failure_scenario.trim().is_empty() {
+                        f.body.as_str()
+                    } else {
+                        f.failure_scenario.as_str()
+                    };
+                    if !detail.trim().is_empty() {
+                        for text in wrap_block("      ", 6, detail, w, 3) {
+                            rows.push(PanelRow { text, target: None });
+                        }
+                    }
+                }
+            }
+        }
+        if !g.claims.is_empty() {
+            section(
+                &mut rows,
+                PanelSection::Claims,
+                &format!("Claims ({})", g.claims.len()),
+                "",
+                " \u{2014} Enter to expand",
+            );
+            if open(PanelSection::Claims) {
+                for c in &g.claims {
+                    for text in wrap_block("    \u{b7} ", 6, c, w, 3) {
+                        rows.push(PanelRow { text, target: None });
+                    }
+                }
+            }
+        }
+        let unanchored = &loaded.anchored.unanchored;
+        if !unanchored.is_empty() {
+            section(
+                &mut rows,
+                PanelSection::Unanchored,
+                &format!("Unanchored ({})", unanchored.len()),
+                "",
+                " \u{2014} Enter to expand",
+            );
+            if open(PanelSection::Unanchored) {
+                for u in unanchored {
+                    for text in wrap_block(
+                        "    ",
+                        6,
+                        &format!("{} \u{2014} {}", u.what, u.reason),
+                        w,
+                        3,
+                    ) {
+                        rows.push(PanelRow { text, target: None });
+                    }
+                }
+            }
+        }
+        if let Some(walk) = g.walkthrough.as_deref().filter(|t| !t.trim().is_empty()) {
+            let source = match g.walkthrough_source {
+                Some(Source::Judge) => "judge, ",
+                Some(Source::Author) => "author, ",
+                Some(Source::Heuristic) => "heuristic, ",
+                Some(Source::Human) => "human, ",
+                None => "",
+            };
+            section(
+                &mut rows,
+                PanelSection::Walkthrough,
+                &format!("Walkthrough ({source}{} lines)", walk.lines().count()),
+                "",
+                " \u{2014} Enter to expand",
+            );
+            if open(PanelSection::Walkthrough) {
+                for line in walk.lines() {
+                    if line.trim().is_empty() {
+                        plain(&mut rows, String::new());
+                    } else {
+                        for text in wrap_block("    ", 4, line.trim_end(), w, usize::MAX) {
+                            rows.push(PanelRow { text, target: None });
+                        }
+                    }
+                }
+            }
+        }
+        rows
     }
 }
 

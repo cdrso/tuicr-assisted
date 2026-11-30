@@ -408,6 +408,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 app.enter_file_picker_mode();
                 return false;
             }
+            // guide: `<leader>g` toggles the Guide panel, only while the guide keys are active
+            KeyCode::Char('g') if crate::input::guide_keys::guide_keys_active(app) => {
+                app.toggle_guide_panel();
+                return false;
+            }
             _ => {}
         }
         // Otherwise fall through to normal handling
@@ -630,6 +635,7 @@ pub fn dispatch_action(app: &mut App, action: Action) {
     match app.input_mode {
         InputMode::Help | InputMode::MessageDetails => handle_help_action(app, action),
         InputMode::Summary => handle_summary_action(app, action),
+        InputMode::Guide => app.handle_guide_panel_action(action), // guide:
         InputMode::Command => handle_command_action(app, action),
         InputMode::Search => handle_search_action(app, action),
         InputMode::Comment => handle_comment_action(app, action),
@@ -661,6 +667,7 @@ pub fn handle_mouse_event(app: &mut App, event: MouseEvent) {
             match app.input_mode {
                 InputMode::Help | InputMode::MessageDetails => handle_help_action(app, action),
                 InputMode::Summary => handle_summary_action(app, action),
+                InputMode::Guide => app.handle_guide_panel_action(action), // guide:
                 InputMode::ThemePicker => {
                     app.move_theme_picker_selection(if scroll_up { -1 } else { 1 });
                 }
@@ -1289,8 +1296,10 @@ pub fn handle_command_action(app: &mut App, action: Action) {
                 }
                 CommandAfterDispatch::ExitCommandMode
             } else if let Some(rest) = guide_command_args(&cmd) {
-                app.run_guide_command(rest); // guide:
-                CommandAfterDispatch::ExitCommandMode
+                // guide: leave command mode first so `:guide` can open the panel without cleanup clobbering it
+                app.exit_command_mode();
+                app.run_guide_command(rest);
+                CommandAfterDispatch::KeepMode
             } else {
                 app.set_message(format!("Unknown command: {cmd}"));
                 CommandAfterDispatch::ExitCommandMode

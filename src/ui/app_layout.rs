@@ -245,6 +245,8 @@ fn render_content_view(frame: &mut Frame, app: &mut App, area: Rect) {
     app.diff_area = Some(area);
     if app.input_mode == InputMode::Summary {
         summary_popup::render_summary(frame, app, area);
+    } else if app.input_mode == InputMode::Guide {
+        crate::ui::guide_panel::render_guide_panel(frame, app, area); // guide:
     } else {
         render_diff_view(frame, app, area);
     }

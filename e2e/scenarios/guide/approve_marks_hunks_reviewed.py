@@ -36,6 +36,7 @@ def main(s: Scenario) -> None:
     write_guide(path, [C1, C2])
     tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
     tui.wait_for("guide · not in a chunk")
+    tui.keys("Escape").wait_gone("model opinions")  # the Guide panel opens on load (T7)
     tui.keys(">").wait_for("guide C1 1/2")
     tui.keys("a")
     tui.wait_for("approved C1 · > for C2")

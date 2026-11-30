@@ -324,6 +324,7 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
             InputMode::Help => " HELP ".to_string(),
             InputMode::MessageDetails => " ERROR ".to_string(),
             InputMode::Summary => " SUMMARY ".to_string(),
+            InputMode::Guide => " GUIDE ".to_string(), // guide:
             InputMode::Confirm => " CONFIRM ".to_string(),
             InputMode::CommitSelect => " SELECT ".to_string(),
             InputMode::VisualSelect => {
@@ -380,6 +381,9 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                 InputMode::Summary => {
                     Cow::Borrowed("   j/k select · dd delete · ↵ jump · q/esc close")
                 }
+                InputMode::Guide => Cow::Borrowed(
+                    "   j/k move \u{00b7} \u{21b5} go/expand \u{00b7} > tour \u{00b7} esc close", // guide:
+                ),
                 InputMode::Confirm => Cow::Borrowed("   y yes \u{00b7} n no"),
                 InputMode::CommitSelect => Cow::Borrowed(
                     "   j/k navigate \u{00b7} space select \u{00b7} \u{21b5} confirm \u{00b7} esc back",

@@ -609,6 +609,8 @@ pub enum InputMode {
     MessageDetails,
     /// View of the active review's pending local-draft comments.
     Summary,
+    /// The Guide panel: replaces the diff pane while a review guide is loaded (`app/guide.rs`). // guide:
+    Guide,
     Confirm,
     CommitSelect,
     VisualSelect,
@@ -2266,6 +2268,7 @@ mod file_picker;
 mod gaps;
 mod generated;
 mod guide; // guide:
+pub use guide::{PanelRow, PanelSection, PanelTarget}; // guide:
 mod init;
 mod modes;
 mod navigation;

@@ -42,4 +42,5 @@ def main(s: Scenario) -> None:
     tui.expect("not in a chunk · 0/3 approved")
     replace(path, guide([README]))
     tui.wait_for("not in a chunk · 0/2 approved", 15)
+    tui.keys("Escape").wait_gone("model opinions")  # the Guide panel opens on load (T7)
     tui.quit()

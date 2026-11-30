@@ -17,10 +17,10 @@ Inside tuicr:
 
 | Command | Effect |
 |---|---|
-| `:guide` | Show the guide status as a message |
+| `:guide` | Toggle the Guide panel (see [The Guide panel](#the-guide-panel)) |
 | `:guide load <path>` | Load the guide at `<path>`; a successful load replaces the current guide, a failed load keeps it |
 | `:guide reload` | Re-read the guide file now |
-| `:guide off` | Hide all guide decorations and turn the guide keys (`>` `<` `a`) off too (the plain diff, as if no guide were loaded) |
+| `:guide off` | Hide all guide decorations and turn the guide keys (`>` `<` `a` `;g`) off too (the plain diff, as if no guide were loaded) |
 | `:guide on` | Show them again |
 
 The header carries a status segment while a guide path is set:
@@ -55,6 +55,46 @@ items whose lines changed since the guide was made are listed as unanchored (`te
 A missing file, invalid JSON, an unsupported `guide_version`, or a schema error never stops tuicr and never changes
 its exit code. The problem shows as the message `guide: <error>`, and the status segment reads `guide error`.
 
+## The Guide panel
+
+The panel is the orientation view: it replaces the diff pane (the file tree stays) and shows what the guide says
+before you read any code. It opens by itself on the first successful load in a tuicr session; reloads and a later
+`:guide load` do not reopen it. `;g` (leader, then `g`) and bare `:guide` open and close it at any time; `Esc` and
+`q` close it.
+
+```
+┌ Guide · judge claude-sonnet-5-5 · 13:40 · 74s · model opinions, not verdicts ──────── 1/4 approved ┐
+│ Task      Batch-insert records in one transaction                                                 │
+│ Summary   Service wraps writes in one transaction.                                                │
+│ Touches   dependency manifest                                                                     │
+│ Checks    ✓ cargo test -p store (212 passed)                                                      │
+│ Not checked by judge: did not run tests · did not read generated code                             │
+│                                                                                                   │
+│   Tour                                      risk        hunks   findings                          │
+│ ▸ C1  Transactional batch in AaaaService    H judge     0/3     ▲1 △1                             │
+│   C2  Processor delegates to repo           M judge     2/2 ✓                                     │
+│   —   Not in any chunk                      ?           0/1                                       │
+│ ▸ Findings (3)  ▲1 △1 ✓1 — Enter to expand                                                        │
+│ ▸ Claims (2) — Enter to expand                                                                    │
+│ j/k move · Enter go/expand · > continue tour · Esc close                                          │
+└───────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- Rows whose data the guide does not carry are left out (no `task`, no Task row). `✓` / `✗` / `–` in front of a check
+  mean pass / fail / not run. The header says whose opinions these are: the producer's model (`unknown model` when the
+  guide names none) and when it ran.
+- The Tour lists one row per chunk in tour order, then the implicit "Not in any chunk" chunk (`—`, risk `?`). The
+  hunks column is reviewed over total stops, with `✓` once the chunk is approved; the findings column counts the
+  judge findings for the chunk (`▲` attention, `△` review, `✓` checked).
+- Findings, Claims, Unanchored (with the reason each item no longer matches) and Walkthrough are collapsed sections;
+  `Enter` on one expands or collapses it. A finding reads `▲ F1 src/x.rs:17 <title>` with its failure scenario (or
+  body) indented below.
+- Keys: `j`/`k` move between rows you can act on; `Ctrl-d`/`Ctrl-u` and the mouse wheel scroll. `Enter` on a chunk
+  closes the panel and goes to the chunk's first unreviewed stop (its first stop when all are reviewed), as `>` would,
+  and sets the tour bookmark. `Enter` on a finding closes the panel and puts the cursor on the finding's line.
+  `>` closes the panel and continues the tour.
+- Everything shown is the guide's own content, model opinions rather than verdicts; nothing here is computed by tuicr.
+
 ## The tour
 
 While a guide is loaded, two keys walk it. They do not exist without a guide.
@@ -74,7 +114,7 @@ mirrors this. A hunk that belongs to several chunks counts as its occurrence at 
 
 There is no wrap-around: at the end the message is `end of tour · N/M chunks approved`, at the start
 `start of tour`. A stop in a file hidden by a filter is skipped with `skipped <path> (hidden by a filter)`.
-While a guide is loaded and shown the hint line leads with `> next stop · a approve`; after `:guide off` the keys and the hint are gone.
+While a guide is loaded and shown the hint line leads with `> next stop · a approve · ;g guide`; after `:guide off` the keys and the hint are gone.
 
 ## Chunk headers in the diff
 
