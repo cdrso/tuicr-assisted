@@ -1,4 +1,4 @@
-//! Anchoring a guide to the current diff (SPEC §6.1). Pure function, keyed by
+//! Anchoring a guide to the current diff (docs/GUIDE.md). Pure function, keyed by
 //! display path and line numbers, never by file index.
 
 use std::collections::{HashMap, HashSet};
@@ -157,7 +157,7 @@ fn span(path: &str, start: Option<u32>, end: Option<u32>) -> String {
     }
 }
 
-/// Anchor `guide` to `files` (SPEC §6.1). Linear in hunks plus ranges.
+/// Anchor `guide` to `files` (docs/GUIDE.md). Linear in hunks plus ranges.
 pub fn anchor(guide: &Guide, files: &[DiffFile]) -> Anchored {
     let mut by_path: HashMap<&Path, &DiffFile> = HashMap::new();
     for f in files {

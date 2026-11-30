@@ -1,8 +1,8 @@
 //! Review guide state on `App`: load, reload on file change, re-anchor, `:guide` commands, status text.
 //!
-//! The guide file is owned by an external producer; tuicr only reads it (SPEC §8.1). Parsing is
+//! The guide file is owned by an external producer; tuicr only reads it (docs/GUIDE.md). Parsing is
 //! `crate::guide::parse_guide`, anchoring is `crate::guide::anchor::anchor`. Nothing here calls a model or
-//! infers risk (SPEC P10).
+//! infers risk (docs/GUIDE.md).
 
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
@@ -25,7 +25,7 @@ pub struct LoadedGuide {
     pub warnings: Vec<String>,
 }
 
-/// One pre-wrapped row of a chunk header block (SPEC §8.6).
+/// One pre-wrapped row of a chunk header block (docs/GUIDE.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideHeaderRow {
     pub text: String,
@@ -33,7 +33,7 @@ pub struct GuideHeaderRow {
     pub risk: Option<crate::guide::model::Level>,
 }
 
-/// One pre-wrapped row of a finding block under its diff line (SPEC §8.6).
+/// One pre-wrapped row of a finding block under its diff line (docs/GUIDE.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideFindingRow {
     pub text: String,
@@ -42,7 +42,7 @@ pub struct GuideFindingRow {
     pub is_title: bool,
 }
 
-/// What Enter does on a selectable panel row (SPEC §8.3).
+/// What Enter does on a selectable panel row (docs/GUIDE.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelTarget {
     /// Position in `anchored.chunks`.
@@ -74,11 +74,11 @@ pub struct GuideState {
     pub loaded: Option<LoadedGuide>,
     /// Last load or reload error. A failed reload keeps `loaded` (the previous guide).
     pub error: Option<String>,
-    /// Tour bookmark: index into the flattened stop list of the last stop reached (SPEC §8.4).
+    /// Tour bookmark: index into the flattened stop list of the last stop reached (docs/GUIDE.md).
     pub tour_pos: Option<usize>,
     /// `:guide off` turns this false; the plain diff returns (P1).
     pub decorations: bool,
-    /// The panel auto-opens on the first successful load of the session only (SPEC P8).
+    /// The panel auto-opens on the first successful load of the session only (docs/GUIDE.md).
     pub panel_seen: bool,
     /// Selected panel row, by target so it survives width changes and reloads.
     pub panel_sel: Option<PanelTarget>,
@@ -129,7 +129,7 @@ fn read_guide(path: &std::path::Path) -> std::result::Result<crate::guide::Parse
 }
 
 impl App {
-    /// The header rows above a stop's hunk header (SPEC §8.6): the single source of row text and row count
+    /// The header rows above a stop's hunk header (docs/GUIDE.md): the single source of row text and row count
     /// for `rebuild_annotations`, both renderers, `file_render_body_height` and `annotation_row_height`.
     /// `width` is the full row width; the 2-column cursor indicator is reserved here. Empty when decorations
     /// are off or the hunk is not a stop.
@@ -364,7 +364,7 @@ impl App {
             .sum()
     }
 
-    /// The rows of the finding block under its diff line (SPEC §8.6): the single source of row text and count
+    /// The rows of the finding block under its diff line (docs/GUIDE.md): the single source of row text and count
     /// for `rebuild_annotations`, both renderers, `file_render_body_height` and `annotation_row_height`.
     /// `finding_pos` indexes `anchored.findings`; `width` is the full row width (2 columns are reserved for the
     /// cursor indicator). Empty when the rows are not shown or `finding_pos` is out of range.
@@ -674,7 +674,7 @@ impl App {
         self.move_cursor_to_annotation(target);
     }
 
-    // ---- tour (SPEC §8.4) ----
+    // ---- tour (docs/GUIDE.md) ----
 
     /// The flattened stop list in `anchored.chunks` order (implicit chunk last): `(chunk position in
     /// anchored.chunks, stop index in that chunk)`.
@@ -978,7 +978,7 @@ impl App {
         }
     }
 
-    /// Move the cursor to a stop (SPEC §8.4). `Err(message)` when the stop cannot be shown.
+    /// Move the cursor to a stop (docs/GUIDE.md). `Err(message)` when the stop cannot be shown.
     fn guide_land_on(
         &mut self,
         stop: &crate::guide::anchor::Stop,
@@ -1018,7 +1018,7 @@ impl App {
             } else {
                 self.align_after_jump();
             }
-            // Keep the chunk header block above the hunk header on screen (SPEC §8.6).
+            // Keep the chunk header block above the hunk header on screen (docs/GUIDE.md).
             let mut top = line;
             while top > 0
                 && matches!(
@@ -1077,7 +1077,7 @@ impl App {
             .map_or("\u{2014}".to_string(), |c| c.id.clone())
     }
 
-    /// `a`: approve the current chunk, or unapprove it when it is already fully approved (SPEC §8.5).
+    /// `a`: approve the current chunk, or unapprove it when it is already fully approved (docs/GUIDE.md).
     /// Marks hunks by idempotent insert of their review key, never through the `R` toggle. The cursor stays.
     pub fn guide_approve_current_chunk(&mut self) {
         let Some(ci) = self.guide_current_chunk() else {
@@ -1165,7 +1165,7 @@ impl App {
             .is_some_and(|l| !l.anchored.chunks[chunk_pos].stops.is_empty())
     }
 
-    /// `:guide` and its subcommands (SPEC §8.2). Bare `:guide` toggles the Guide panel.
+    /// `:guide` and its subcommands (docs/GUIDE.md). Bare `:guide` toggles the Guide panel.
     pub fn run_guide_command(&mut self, args: &str) {
         let args = args.trim();
         let (word, rest) = match args.split_once(char::is_whitespace) {
@@ -1248,7 +1248,7 @@ impl App {
     }
 }
 
-// ---- Guide panel (SPEC §8.3) ----
+// ---- Guide panel (docs/GUIDE.md) ----
 
 const PANEL_LABEL_W: usize = 10;
 const PANEL_RISK_W: usize = 12;
@@ -1292,7 +1292,7 @@ fn wrap_block(
     rows
 }
 
-/// The one on-screen name for a source (SPEC A1); the guide format keeps `"judge"`.
+/// The one on-screen name for a source (docs/GUIDE.md); the guide format keeps `"judge"`.
 pub(crate) fn source_label(source: &crate::guide::model::Source) -> &'static str {
     use crate::guide::model::Source;
     match source {
@@ -1396,7 +1396,7 @@ impl App {
     pub fn handle_guide_panel_action(&mut self, action: crate::input::Action) {
         use crate::input::Action;
         match action {
-            // `>` closes the panel and continues the tour (SPEC §8.3).
+            // `>` closes the panel and continues the tour (docs/GUIDE.md).
             Action::Guide(crate::input::GuideAction::NextStop) => {
                 self.close_guide_panel();
                 self.guide_next_stop();
@@ -1590,7 +1590,7 @@ impl App {
         }
     }
 
-    /// The panel body, top to bottom (SPEC §8.3). Pure; every row fits `width` cells.
+    /// The panel body, top to bottom (docs/GUIDE.md). Pure; every row fits `width` cells.
     pub fn guide_panel_rows(&self, width: usize) -> Vec<PanelRow> {
         use crate::guide::model::{CheckResult, Level};
         use unicode_width::UnicodeWidthStr;

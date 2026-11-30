@@ -1,4 +1,4 @@
-//! The Guide panel (SPEC §8.3): replaces the diff pane while `InputMode::Guide` is active. Modelled on
+//! The Guide panel (docs/GUIDE.md): replaces the diff pane while `InputMode::Guide` is active. Modelled on
 //! `summary_popup.rs`. Row text and layout come from `App::guide_panel_rows`; this file only draws them.
 
 use ratatui::{

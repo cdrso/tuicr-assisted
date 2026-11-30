@@ -1,4 +1,4 @@
-//! Guide format v1 types and `parse_guide` (SPEC §6). Pure data, no UI.
+//! Guide format v1 types and `parse_guide` (docs/GUIDE.md). Pure data, no UI.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -492,7 +492,7 @@ mod tests {
         );
     }
 
-    const SPEC_EXAMPLE: &str = r#"{
+    const FORMAT_EXAMPLE: &str = r#"{
   "guide_version": 1,
   "producer": { "name": "tuicr-guide", "model": "claude-sonnet-5-5",
                 "created_at": "2026-11-30T13:40:00Z", "duration_s": 74 },
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn parses_complete_spec_example() {
-        let p = ok(SPEC_EXAMPLE);
+        let p = ok(FORMAT_EXAMPLE);
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
         let g = &p.guide;
         assert_eq!(g.producer.as_ref().unwrap().duration_s, Some(74.0));

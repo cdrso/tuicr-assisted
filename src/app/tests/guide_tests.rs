@@ -535,7 +535,7 @@ fn two_far_hunks() -> DiffFile {
 }
 
 /// Approving a chunk whose file stays open (another chunk still has hunks there) keeps the cursor on the
-/// approved stop's hunk header, so a second `a` unapproves (SPEC §8.5: the cursor stays put).
+/// approved stop's hunk header, so a second `a` unapproves (docs/GUIDE.md: the cursor stays put).
 #[test]
 fn approve_keeps_the_cursor_on_its_stop_when_the_file_stays_open() {
     let (mut app, _) = app_with(vec![two_far_hunks()]);
