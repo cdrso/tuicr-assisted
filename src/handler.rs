@@ -2444,6 +2444,8 @@ pub fn handle_diff_action(app: &mut App, action: Action) {
                         app.collapse_gap(gap_id);
                     }
                 }
+            } else {
+                app.toggle_reviewed_hunk_open();
             }
         }
         // Space already means "expand what's under the cursor" in the file

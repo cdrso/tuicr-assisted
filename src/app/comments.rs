@@ -789,9 +789,12 @@ impl App {
         // `:clear` starts the review over, so `Space` overrides and reveals go
         // too, letting every file fall back to its reviewed/generated default.
         let had_overrides = scope == ClearScope::CommentsAndReviewed
-            && (!self.collapse_override.is_empty() || self.revealed_reviewed_file.is_some());
+            && (!self.collapse_override.is_empty()
+                || self.revealed_reviewed_file.is_some()
+                || !self.open_reviewed_hunks.is_empty());
         if scope == ClearScope::CommentsAndReviewed {
             self.collapse_override.clear();
+            self.open_reviewed_hunks.clear();
             self.revealed_reviewed_file = None;
         }
         if had_overrides && cleared == 0 && unreviewed == 0 && !description_unreviewed {

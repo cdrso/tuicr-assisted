@@ -31,7 +31,7 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |
 | `Esc` | Clear search-match highlighting; the pattern is kept so `n` / `N` still work |
-| `Enter` | Expand or collapse hidden context between hunks |
+| `Enter` | Expand or collapse hidden context between hunks, or open / close a reviewed hunk without changing its mark |
 | `Shift-Enter` | Expand the whole gap at the cursor at once (or collapse it) |
 | `zt` | Scroll cursor to top of screen |
 | `zz` | Center cursor on screen |
@@ -210,6 +210,12 @@ without changing its reviewed mark. Pressing `r` on the file, `:clear`, or a cha
 the file's diff drops that override, so new or freshly reviewed changes fall back to
 the default. A collapsed header shows how many comments its hidden body holds
 (`· 2 comments`); `c`/`C` on the header, a summary jump, or `--line` opens the file.
+
+A hunk marked reviewed with `R` collapses to its `✓ @@ … @@` row, and the expand rows
+on both sides of it go with it. `Enter` on that row opens the hunk, with its body and the
+expand rows (and any context expanded earlier), and `Enter` again closes it. The `✓` and
+the progress counts do not change. Pressing `R` on the hunk, `:clear`, or a change to the
+hunk drops the open state; it is not saved with the session.
 `:set nogenerated` shows every generated file; see
 [Generated files](CONFIG.md#generated-files) for the config.
 

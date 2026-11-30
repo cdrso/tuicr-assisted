@@ -621,7 +621,49 @@ impl App {
         }
 
         self.hunk_review_target(file_idx, hunk_idx)
-            .is_none_or(|target| self.revealed_reviewed_hunk.as_ref() != Some(&target))
+            .is_none_or(|target| {
+                self.revealed_reviewed_hunk.as_ref() != Some(&target)
+                    && !self.open_reviewed_hunks.contains(&target)
+            })
+    }
+
+    /// Open or close the reviewed hunk whose header is under the cursor,
+    /// without touching its reviewed mark. Returns false when the cursor is
+    /// not on the header of a reviewed hunk.
+    pub fn toggle_reviewed_hunk_open(&mut self) -> bool {
+        let Some(AnnotatedLine::HunkHeader { file_idx, hunk_idx }) =
+            self.line_annotations.get(self.diff_state.cursor_line)
+        else {
+            return false;
+        };
+        let (file_idx, hunk_idx) = (*file_idx, *hunk_idx);
+        if !self.is_hunk_reviewed(file_idx, hunk_idx) {
+            return false;
+        }
+        let Some(target) = self.hunk_review_target(file_idx, hunk_idx) else {
+            return false;
+        };
+        let was_collapsed = self.should_collapse_hunk(file_idx, hunk_idx);
+        if self.revealed_reviewed_hunk.as_ref() == Some(&target) {
+            self.revealed_reviewed_hunk = None;
+        }
+        if was_collapsed {
+            self.open_reviewed_hunks.insert(target);
+        } else {
+            self.open_reviewed_hunks.remove(&target);
+        }
+        self.rebuild_annotations();
+        // Opening adds a gap row above the header, so the row index moved.
+        if let Some(header_line) = self.hunk_header_line(file_idx, hunk_idx) {
+            self.diff_state.cursor_line = header_line;
+        }
+        self.ensure_cursor_visible();
+        self.set_message(if was_collapsed {
+            "Hunk expanded (still reviewed)"
+        } else {
+            "Hunk collapsed"
+        });
+        true
     }
 
     pub(in crate::app) fn reveal_reviewed_hunk(&mut self, file_idx: usize, hunk_idx: usize) {
@@ -647,6 +689,10 @@ impl App {
             return;
         };
 
+        // Marking a hunk (or unmarking it) restates how it should look, so an
+        // `Enter` open from before must not keep it open.
+        self.open_reviewed_hunks
+            .remove(&(path.clone(), key.clone()));
         let Some(review) = self.session.get_file_mut(&path) else {
             return;
         };

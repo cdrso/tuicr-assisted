@@ -624,6 +624,161 @@ fn should_fold_reviewed_hunk_body() {
     }));
 }
 
+/// Two hunks with hidden lines between them, the first marked reviewed with
+/// the cursor left on its header.
+fn app_with_first_hunk_reviewed() -> App {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3), make_hunk(10, 2)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
+    app.toggle_hunk_reviewed();
+    app
+}
+
+fn press_enter(app: &mut App) {
+    crate::handler::handle_diff_action(app, crate::input::Action::SelectFile);
+}
+
+fn hunk_body_shown(app: &App, hunk_idx: usize) -> bool {
+    app.line_annotations.iter().any(|line| {
+        matches!(
+            line,
+            AnnotatedLine::DiffLine { file_idx: 0, hunk_idx: h, .. } if *h == hunk_idx
+        )
+    })
+}
+
+fn gap_before_second_hunk_shown(app: &App) -> bool {
+    app.line_annotations.iter().any(|line| {
+        matches!(
+            line,
+            AnnotatedLine::Expander {
+                gap_id: GapId {
+                    file_idx: 0,
+                    hunk_idx: 1
+                },
+                ..
+            } | AnnotatedLine::HiddenLines {
+                gap_id: GapId {
+                    file_idx: 0,
+                    hunk_idx: 1
+                },
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn enter_on_reviewed_hunk_header_shows_body_and_gaps_without_unreviewing() {
+    let mut app = app_with_first_hunk_reviewed();
+    let path = app.diff_files[0].display_path().clone();
+    let key = app.diff_files[0].hunk_review_key(0).unwrap();
+    assert!(!hunk_body_shown(&app, 0));
+    assert!(!gap_before_second_hunk_shown(&app));
+
+    press_enter(&mut app);
+
+    assert!(hunk_body_shown(&app, 0));
+    assert!(gap_before_second_hunk_shown(&app));
+    assert!(app.session.is_hunk_reviewed(&path, &key));
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert_eq!(
+        app.message.as_ref().unwrap().content,
+        "Hunk expanded (still reviewed)"
+    );
+}
+
+#[test]
+fn enter_again_collapses_it() {
+    let mut app = app_with_first_hunk_reviewed();
+    press_enter(&mut app);
+    assert!(hunk_body_shown(&app, 0));
+
+    // The cursor stays on the header, so a second Enter closes it again.
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::HunkHeader {
+            file_idx: 0,
+            hunk_idx: 0
+        }
+    ));
+    press_enter(&mut app);
+
+    assert!(!hunk_body_shown(&app, 0));
+    assert!(!gap_before_second_hunk_shown(&app));
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert_eq!(app.message.as_ref().unwrap().content, "Hunk collapsed");
+}
+
+#[test]
+fn r_drops_the_open_override() {
+    let mut app = app_with_first_hunk_reviewed();
+    press_enter(&mut app);
+    assert!(hunk_body_shown(&app, 0));
+
+    // Unreview, then review again: the hunk falls back to collapsed.
+    app.toggle_hunk_reviewed();
+    assert!(hunk_body_shown(&app, 0));
+    app.toggle_hunk_reviewed();
+
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert!(!hunk_body_shown(&app, 0));
+}
+
+#[test]
+fn clear_drops_the_open_override() {
+    let mut app = app_with_first_hunk_reviewed();
+    press_enter(&mut app);
+    assert!(hunk_body_shown(&app, 0));
+
+    app.clear_comments(crate::model::ClearScope::CommentsAndReviewed);
+    assert!(!app.is_hunk_reviewed(0, 0));
+    // Reviewing it again after `:clear` starts collapsed.
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
+    app.toggle_hunk_reviewed();
+
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert!(!hunk_body_shown(&app, 0));
+}
+
+#[test]
+fn enter_on_unreviewed_hunk_header_does_nothing() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3), make_hunk(10, 2)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
+    let before = app.line_annotations.len();
+    app.message = None;
+
+    press_enter(&mut app);
+
+    assert_eq!(app.line_annotations.len(), before);
+    assert!(!app.is_hunk_reviewed(0, 0));
+    assert!(app.message.is_none());
+}
+
+#[test]
+fn changed_hunk_content_drops_the_override() {
+    let mut app = app_with_first_hunk_reviewed();
+    press_enter(&mut app);
+    assert!(hunk_body_shown(&app, 0));
+
+    // The hunk's content changes under the open override and the new
+    // content is reviewed too: it starts collapsed, not open.
+    let mut changed = make_hunk(1, 3);
+    changed.lines[0].content = "edited".to_string();
+    app.diff_files[0].hunks[0] = changed;
+    let new_key = app.diff_files[0].hunk_review_key(0).unwrap();
+    app.session
+        .get_file_mut(&PathBuf::from("test.rs"))
+        .unwrap()
+        .reviewed_hunks
+        .insert(new_key);
+    app.rebuild_annotations();
+
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert!(!hunk_body_shown(&app, 0));
+}
+
 #[test]
 fn should_keep_file_and_hunk_reviewed_state_independent() {
     let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
