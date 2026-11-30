@@ -1284,6 +1284,9 @@ pub fn handle_command_action(app: &mut App, action: Action) {
                     app.apply_theme(name);
                 }
                 CommandAfterDispatch::ExitCommandMode
+            } else if let Some(rest) = guide_command_args(&cmd) {
+                app.run_guide_command(rest); // guide:
+                CommandAfterDispatch::ExitCommandMode
             } else {
                 app.set_message(format!("Unknown command: {cmd}"));
                 CommandAfterDispatch::ExitCommandMode
@@ -1295,6 +1298,12 @@ pub fn handle_command_action(app: &mut App, action: Action) {
         Action::Quit => app.should_quit = true,
         _ => {}
     }
+}
+
+/// `guide` or `guide <args>` (but not `guidefoo`) -> the args. // guide:
+fn guide_command_args(cmd: &str) -> Option<&str> {
+    let rest = cmd.strip_prefix("guide")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
 fn command_spec_for(cmd: &str) -> Option<&'static CommandSpec> {

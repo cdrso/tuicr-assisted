@@ -668,6 +668,7 @@ impl App {
             pending_prefix: PendingPrefix::default(),
             pending_ctrl_c: None,
             pending_start_line: None,
+            guide: Default::default(), // guide:
             review_commits: Vec::new(),
             revision_review: None,
             pr_commits: Vec::new(),

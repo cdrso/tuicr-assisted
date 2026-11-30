@@ -1150,6 +1150,7 @@ impl App {
         }
 
         self.rebuild_annotations();
+        self.reanchor_guide(); // guide:
         (self.diff_files.len(), invalidated)
     }
 

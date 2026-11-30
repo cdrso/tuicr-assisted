@@ -91,6 +91,9 @@ pub fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(slug) = app.session_slug() {
         chunks.push(slug);
     }
+    if let Some(text) = app.guide_status_text() {
+        chunks.push(text); // guide:
+    }
     if app.is_pristine_mode {
         // The pristine session key has shape `pristine:<head_or_none>:<hash>`,
         // so the middle segment is the short SHA of the HEAD we're reviewing.

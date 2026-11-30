@@ -1615,6 +1615,8 @@ pub struct App {
     /// Source line from `--line`, applied once after the first render
     /// (when the viewport height is known) so the target can be centered.
     pub pending_start_line: Option<u32>,
+    /// Review guide state (`--guide`, `:guide`); see `app/guide.rs`. // guide:
+    pub guide: guide::GuideState,
 
     // Inline commit selector state (shown at top of diff view for multi-commit reviews)
     /// CommitInfo for commits in the current review (display order: newest first)
@@ -2255,6 +2257,7 @@ mod file_filter;
 mod file_picker;
 mod gaps;
 mod generated;
+mod guide; // guide:
 mod init;
 mod modes;
 mod navigation;

@@ -13,6 +13,7 @@ Workflow areas (`e2e/scenarios/<area>/<behaviour>.py`; each file's header commen
 | `input` | Prompts, mouse, paste, visual selection, goto guards |
 | `help` | Help popup |
 | `ui` | Chrome: header/chips, config layout, leader and quit keys, minimal UI, how frames reach the terminal |
+| `guide` | Review guide: `--guide` load, bad-guide resilience, reload on file change, `:guide` commands, status segment |
 | `export` | Markdown export of local and remote threads |
 | `syntax` | Syntax colouring, user grammars |
 | `cli` | Non-interactive CLI: `review` subcommands, flag validation, update detection, install script |

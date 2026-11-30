@@ -79,6 +79,7 @@ local-review flags `-r`, `-w`, `-p`, `--file` and `-A`.
 | `--path` | `-p` | `PATH` | Filter the diff to a file or directory |
 | `--working-tree` | `-w` | | Include uncommitted changes and skip the target selector |
 | `--file` | | `PATH` | Annotate a file or directory with no VCS required. With a Git revision range, add an untracked file. Repeat to include more files |
+| `--guide` | | `PATH` | Load a review guide (JSON) that orders and annotates the diff; reloaded when the file changes. A bad guide never stops tuicr or changes the exit code. See [GUIDE.md](GUIDE.md). Not with `review` |
 | `--line` | | `N` | Start with the cursor on line `N` (new side). Requires `--file` or `--path`; not with `pr` |
 | `--all-files` | `-A` | | Review every tracked file in the current repo |
 | `--stdout` | | | Print the export to stdout instead of copying to the clipboard |

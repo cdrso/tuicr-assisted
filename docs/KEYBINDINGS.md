@@ -297,6 +297,10 @@ In command mode,
 | `:diff` | Toggle diff view (unified / side-by-side) |
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
+| `:guide` | Show the review guide status (loaded chunk count, unanchored items, or error); see [GUIDE.md](GUIDE.md) |
+| `:guide load <path>` | Load the review guide at `<path>` (replaces the current one) |
+| `:guide reload` | Re-read the guide file now; a failed reload keeps the previous guide |
+| `:guide off` / `:guide on` | Hide / show every guide decoration; the plain diff is never affected |
 | `:focus` (`:f`) | Toggle single-file view |
 | `:stage` | Stage reviewed files (unstaged diffs only) |
 | `:vim` (`:set vim!`) / `:novim` (`:set novim`) / `:set vim` | Toggle / disable / enable vim modal editing in the comment box (overrides `comment_vim`) |

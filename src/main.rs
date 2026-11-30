@@ -351,6 +351,9 @@ fn main() -> anyhow::Result<()> {
     app.commit_order = commit_order;
     app.commit_selection_start = commit_selection;
     app.pending_start_line = cli_args.start_line;
+    if let Some(path) = cli_args.guide_path.clone() {
+        app.load_guide(std::path::PathBuf::from(path)); // guide:
+    }
 
     if let Err(e) = app.ensure_ephemeral_session_file() {
         startup_warnings.push(format!("Failed to initialize review session file: {e}"));
@@ -512,6 +515,7 @@ fn main() -> anyhow::Result<()> {
         needs_redraw |= app.poll_editor_launches();
         needs_redraw |= app.poll_persisted_session_changes();
         needs_redraw |= app.poll_diff_watch_changes();
+        needs_redraw |= app.poll_guide_changes(); // guide:
         needs_redraw |= pr_pending;
 
         if needs_redraw {

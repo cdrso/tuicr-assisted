@@ -30,6 +30,8 @@ pub struct CliArgs {
     pub all_files: bool,
     /// Source line (new side) to put the cursor on at startup.
     pub start_line: Option<u32>,
+    /// Review guide JSON file from `--guide`. // guide:
+    pub guide_path: Option<String>,
     /// Direct PR target from `tuicr pr <target>`.
     pub pr_target: Option<String>,
     /// `tuicr pr` without a target: review the PR for the current branch.
@@ -116,6 +118,10 @@ struct TuiOptions {
     /// --file or --path; with several files, applies to the first.
     #[arg(long = "line", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     start_line: Option<u32>,
+
+    /// Load a review guide (JSON) that orders and annotates the diff.
+    #[arg(long = "guide", value_name = "PATH", value_parser = non_empty_path)] // guide:
+    guide_path: Option<String>,
 
     /// Review every tracked file in the cwd's git repo.
     #[arg(
@@ -383,6 +389,7 @@ impl From<Cli> for CliArgs {
             file_paths: options.file_paths,
             all_files: options.all_files,
             start_line: options.start_line,
+            guide_path: options.guide_path, // guide:
             pr_current_branch: matches!(pr, Some(None)),
             pr_target: pr.flatten(),
             repo_url: options.repo_url,
@@ -405,6 +412,7 @@ impl TuiOptions {
             || self.path_filter.is_some()
             || !self.file_paths.is_empty()
             || self.start_line.is_some()
+            || self.guide_path.is_some() // guide:
             || self.all_files
             || self.repo_url.is_some()
             || self.remote.is_some()
@@ -430,6 +438,7 @@ impl TuiOptions {
             path_filter: later.path_filter.or(self.path_filter),
             file_paths,
             start_line: later.start_line.or(self.start_line),
+            guide_path: later.guide_path.or(self.guide_path), // guide:
             all_files: self.all_files || later.all_files,
             repo_url: later.repo_url.or(self.repo_url),
             remote: later.remote.or(self.remote),
@@ -772,6 +781,16 @@ mod tests {
     #[test]
     fn should_reject_line_with_review_command() {
         let err = parse_for_test(&["tuicr", "--line", "3", "review", "list"])
+            .expect_err("parse should fail");
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+    }
+
+    // guide:
+    #[test]
+    fn should_parse_guide_and_reject_it_with_review_command() {
+        let parsed = parse_for_test(&["tuicr", "--guide", "g.json"]).expect("parse should succeed");
+        assert_eq!(parsed.guide_path.as_deref(), Some("g.json"));
+        let err = parse_for_test(&["tuicr", "--guide", "g.json", "review", "list"])
             .expect_err("parse should fail");
         assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
     }
