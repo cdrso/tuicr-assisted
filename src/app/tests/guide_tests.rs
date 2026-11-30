@@ -2101,3 +2101,344 @@ fn risk_colours_are_a_heat_scale_without_green() {
         );
     }
 }
+
+// ---- T10: finding rows under their line, `f` / `F`, `:guide findings` ----
+
+fn finding_json(id: &str, level: &str, line: u32, title: &str, scenario: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","level":"{level}","category":"bug","title":"{title}","failure_scenario":"{scenario}","file":"src/a.rs","side":"new","line":{line},"source":"judge"}}"#
+    )
+}
+
+fn finding_app_with(files: Vec<DiffFile>, findings: &[String]) -> (App, tempfile::TempDir) {
+    let (mut app, _) = app_with(files);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(
+        &path,
+        &format!(
+            r#"{{"guide_version":1,"chunks":[{}],"findings":[{}]}}"#,
+            chunk("C1", "src/a.rs", "let x = 1;"),
+            findings.join(",")
+        ),
+    );
+    app.load_guide(path);
+    close_panel(&mut app);
+    (app, dir)
+}
+
+fn finding_app(findings: &[String]) -> (App, tempfile::TempDir) {
+    finding_app_with(
+        vec![
+            file("src/a.rs", "    let x = 1;"),
+            file("src/b.rs", "    let y = 1;"),
+        ],
+        findings,
+    )
+}
+
+fn attention(line: u32) -> String {
+    finding_json(
+        "F1",
+        "attention",
+        line,
+        "Drops the name",
+        "A caller passing a name sees the fixed greeting.",
+    )
+}
+
+fn finding_row_idxs(app: &App) -> Vec<usize> {
+    app.line_annotations
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| matches!(a, AnnotatedLine::GuideFinding { .. }))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[test]
+fn finding_rows_appear_below_their_line() {
+    for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+        let (mut app, _d) = finding_app(&[attention(2)]);
+        app.diff_view_mode = mode;
+        app.rebuild_annotations();
+        let idxs = finding_row_idxs(&app);
+        assert_eq!(idxs.len(), 2, "{mode:?}: title + one body row: {idxs:?}");
+        assert!(idxs.windows(2).all(|w| w[1] == w[0] + 1));
+        match &app.line_annotations[idxs[0] - 1] {
+            AnnotatedLine::DiffLine { new_lineno, .. }
+            | AnnotatedLine::SideBySideLine { new_lineno, .. } => {
+                assert_eq!(*new_lineno, Some(2));
+            }
+            other => panic!("row above the finding is {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn finding_rows_text_uses_ai_review_label_and_glyphs() {
+    let (app, _d) = finding_app(&[
+        attention(2),
+        finding_json("F2", "review", 2, "Check the lock order", ""),
+        finding_json("F3", "checked", 2, "Bounds are checked", ""),
+    ]);
+    let first = |pos| app.guide_finding_rows(pos, 100)[0].clone();
+    assert_eq!(
+        first(0).text,
+        "\u{25b2} AI review flagged \u{b7} bug \u{b7} Drops the name"
+    );
+    assert_eq!(
+        first(1).text,
+        "\u{25b3} AI review: worth a look \u{b7} bug \u{b7} Check the lock order"
+    );
+    assert_eq!(
+        first(2).text,
+        "\u{2713} AI review checked \u{b7} Bounds are checked"
+    );
+    assert!(first(0).is_title);
+    let rows = app.guide_finding_rows(0, 100);
+    assert_eq!(
+        rows[1].text,
+        "  A caller passing a name sees the fixed greeting."
+    );
+    assert!(!rows[1].is_title);
+    // No failure scenario and no body: the title row only.
+    assert_eq!(app.guide_finding_rows(1, 100).len(), 1);
+}
+
+#[test]
+fn finding_rows_wrap_to_three_lines_with_ellipsis() {
+    let long = "word ".repeat(80);
+    let (app, _d) = finding_app(&[finding_json("F1", "attention", 2, "T", &long)]);
+    let rows = app.guide_finding_rows(0, 40);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows[3].text.ends_with('\u{2026}'), "{rows:?}");
+    assert!(
+        rows[1..3]
+            .iter()
+            .all(|r| r.text.starts_with("  ") && !r.text.ends_with('\u{2026}'))
+    );
+}
+
+#[test]
+fn finding_rows_hidden_by_guide_findings_toggle() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    assert!(!finding_row_idxs(&app).is_empty());
+    app.run_guide_command("findings");
+    assert!(finding_row_idxs(&app).is_empty());
+    assert!(app.guide_finding_rows(0, 80).is_empty());
+    // The status segment and the guide keys are unchanged.
+    assert!(app.guide_status_text().unwrap().starts_with("guide"));
+    assert!(crate::input::guide_keys::guide_keys_active(&app));
+    app.run_guide_command("findings");
+    assert!(!finding_row_idxs(&app).is_empty());
+}
+
+#[test]
+fn finding_rows_hidden_when_guide_off() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    app.run_guide_command("off");
+    assert!(finding_row_idxs(&app).is_empty());
+    app.run_guide_command("on");
+    assert!(!finding_row_idxs(&app).is_empty());
+}
+
+#[test]
+fn finding_rows_hidden_inside_reviewed_hunk() {
+    let (mut app, _d) = finding_app(&[attention(2)]);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert!(finding_row_idxs(&app).is_empty());
+    let total: usize = app
+        .diff_files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| app.effective_file_height(i, f))
+        .sum();
+    assert_eq!(total, app.line_annotations.len());
+}
+
+#[test]
+fn unanchored_finding_has_no_rows() {
+    let (mut app, _d) = finding_app(&[attention(99)]);
+    assert!(finding_row_idxs(&app).is_empty());
+    assert!(app.guide_finding_rows(0, 80).is_empty());
+    app.run_guide_command("findings");
+    app.run_guide_command("findings");
+    assert!(finding_row_idxs(&app).is_empty());
+}
+
+#[test]
+fn finding_rows_never_start_with_sniffed_prefixes() {
+    let f = finding_json(
+        "F1",
+        "attention",
+        2,
+        "@@ \u{2550}\u{2550}\u{2550} \u{256d} x",
+        "@@ \u{2550}\u{2550}\u{2550}  \u{256d} \u{2502} y",
+    );
+    let (app, _d) = finding_app(&[f]);
+    for w in [10, 20, 40, 80] {
+        for r in app.guide_finding_rows(0, w) {
+            for p in [
+                "@@",
+                "\u{2550}\u{2550}\u{2550} ",
+                "    \u{256d}",
+                "    \u{251c}",
+                "    \u{2502}",
+                "    \u{2570}",
+            ] {
+                assert!(!r.text.starts_with(p), "{:?}", r.text);
+            }
+        }
+    }
+}
+
+#[test]
+fn finding_rows_fit_width_40_without_panic() {
+    use unicode_width::UnicodeWidthStr;
+    let jp = "\u{5909}\u{66f4}\u{306e}\u{30bf}\u{30a4}\u{30c8}\u{30eb}".repeat(6);
+    let f = finding_json("F1", "attention", 2, &jp, &jp.repeat(4));
+    let (app, _d) = finding_app(&[f]);
+    for w in [1, 2, 3, 5, 10, 40] {
+        let rows = app.guide_finding_rows(0, w);
+        assert!(rows.len() <= 4, "{rows:?}");
+        for r in &rows {
+            assert!(r.text.width() + 2 <= w.max(3), "w={w} {:?}", r.text);
+        }
+    }
+}
+
+fn assert_finding_rows_match_rendered(mode: DiffViewMode) {
+    let (mut app, _d) = finding_app(&[
+        attention(2),
+        finding_json("F2", "review", 1, "Context line check", "Older code path."),
+    ]);
+    let drawn = draw_rows(&mut app, mode);
+    let expected: Vec<String> = app
+        .line_annotations
+        .iter()
+        .filter_map(|a| match a {
+            AnnotatedLine::GuideFinding {
+                finding_pos, row, ..
+            } => Some(
+                app.guide_finding_rows(*finding_pos, app.diff_state.viewport_width)[*row]
+                    .text
+                    .clone(),
+            ),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(expected.len(), 4, "{expected:?}");
+    let mut pos = 0;
+    for want in expected.iter().map(|t| t.trim()) {
+        let Some(found) = drawn[pos..].iter().position(|r| r.contains(want)) else {
+            panic!("row {want:?} not drawn in order after {pos}: {drawn:#?}");
+        };
+        pos += found + 1;
+    }
+    for (i, a) in app.line_annotations.iter().enumerate() {
+        if matches!(a, AnnotatedLine::GuideFinding { .. }) {
+            assert_eq!(crate::ui::row_height::annotation_row_height(&app, i), 1);
+        }
+    }
+    let total: usize = app
+        .diff_files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| app.effective_file_height(i, f))
+        .sum();
+    assert_eq!(total, app.line_annotations.len());
+}
+
+#[test]
+fn annotation_rows_match_rendered_rows_with_findings_unified() {
+    assert_finding_rows_match_rendered(DiffViewMode::Unified);
+}
+
+#[test]
+fn annotation_rows_match_rendered_rows_with_findings_side_by_side() {
+    assert_finding_rows_match_rendered(DiffViewMode::SideBySide);
+}
+
+#[test]
+fn finding_outside_hunks_renders_under_file_header() {
+    for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+        let (mut app, _d) = finding_app(&[attention(2)]);
+        // The diff moved on without a re-anchor: line 2 has no row any more.
+        app.diff_files[0].hunks[0].lines.pop();
+        app.diff_view_mode = mode;
+        app.rebuild_annotations();
+        let idxs = finding_row_idxs(&app);
+        assert_eq!(idxs.len(), 2, "{mode:?}");
+        assert!(matches!(
+            app.line_annotations[idxs[0] - 1],
+            AnnotatedLine::FileHeader { .. }
+        ));
+        let total: usize = app
+            .diff_files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| app.effective_file_height(i, f))
+            .sum();
+        assert_eq!(total, app.line_annotations.len());
+    }
+}
+
+fn cursor_new_lineno(app: &App) -> Option<(usize, Option<u32>)> {
+    match app.line_annotations.get(app.diff_state.cursor_line)? {
+        AnnotatedLine::DiffLine {
+            file_idx,
+            new_lineno,
+            ..
+        }
+        | AnnotatedLine::SideBySideLine {
+            file_idx,
+            new_lineno,
+            ..
+        } => Some((*file_idx, *new_lineno)),
+        _ => None,
+    }
+}
+
+#[test]
+fn f_moves_to_next_finding_and_reports_ends() {
+    let mut f2 = finding_json("F2", "review", 2, "Second", "");
+    f2 = f2.replace("src/a.rs", "src/b.rs");
+    let (mut app, _d) = finding_app(&[attention(2), f2]);
+    press(&mut app, KeyCode::Char('F'));
+    assert_eq!(message(&app), "first finding");
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(cursor_new_lineno(&app), Some((0, Some(2))));
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(cursor_new_lineno(&app), Some((1, Some(2))));
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(message(&app), "last finding");
+    assert_eq!(cursor_new_lineno(&app), Some((1, Some(2))));
+    press(&mut app, KeyCode::Char('F'));
+    assert_eq!(cursor_new_lineno(&app), Some((0, Some(2))));
+    press(&mut app, KeyCode::Char('F'));
+    assert_eq!(message(&app), "first finding");
+}
+
+#[test]
+fn f_with_no_anchored_finding_reports_it() {
+    let (mut app, _d) = finding_app(&[attention(99)]);
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(message(&app), "no findings in the diff");
+}
+
+#[test]
+fn f_keys_unbound_without_guide() {
+    let (app, _) = app();
+    assert_eq!(map_guide_normal_key(&app, key('f')), None);
+    assert_eq!(map_guide_normal_key(&app, key('F')), None);
+    let (mut with, _d) = finding_app(&[attention(2)]);
+    assert_eq!(
+        map_guide_normal_key(&with, key('f')),
+        Some(Action::Guide(GuideAction::NextFinding))
+    );
+    with.run_guide_command("off");
+    assert_eq!(map_guide_normal_key(&with, key('f')), None);
+}

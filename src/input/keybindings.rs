@@ -8,6 +8,8 @@ pub enum GuideAction {
     NextStop,
     PrevStop,
     Approve,
+    NextFinding,
+    PrevFinding,
     TogglePanel,
     PanelDown,
     PanelUp,

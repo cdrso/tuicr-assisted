@@ -22,6 +22,7 @@ Inside tuicr:
 | `:guide reload` | Re-read the guide file now |
 | `:guide off` | Hide all guide decorations and turn the guide keys (`>` `<` `a` `;g`) off too (the plain diff, as if no guide were loaded) |
 | `:guide on` | Show them again |
+| `:guide findings` | Hide / show the finding rows under their diff lines (shown by default; see [Findings in the diff](#findings-in-the-diff)) |
 
 The header carries a status segment while a guide path is set:
 
@@ -97,13 +98,14 @@ before you read any code. It opens by itself on the first successful load in a t
 
 ## The tour
 
-While a guide is loaded, two keys walk it. They do not exist without a guide.
+While a guide is loaded, these keys walk it. They do not exist without a guide.
 
 | Key | Action |
 |---|---|
 | `>` | Go to the next stop of the tour |
 | `<` | Go to the previous stop |
 | `a` | Approve the current chunk (see Approving below) |
+| `f` / `F` | Go to the next / previous finding in the diff (see [Findings in the diff](#findings-in-the-diff)) |
 
 The tour is the chunks' stops in guide order, then the implicit "Not in any chunk" chunk. A stop is a hunk (or a
 whole file, for a binary or hunk-less file); `>` and `<` put the cursor on its hunk header, honouring
@@ -135,6 +137,31 @@ Every hunk that is a stop gets a header block directly above its `@@` line while
   the only signal.
 - A reviewed hunk (collapsed by tuicr) shows only the title row, with `✓` after the dashes.
 - The rows are read-only context. `:guide off` removes every one of them.
+
+## Findings in the diff
+
+Each AI review finding that is anchored to a diff line shows as read-only rows directly under that line:
+
+```
+▲ AI review flagged · bug · Greeting drops the name
+  A caller passing a name still sees the fixed greeting.
+```
+
+- The first row names the level and the source: `▲ AI review flagged · <category> · <title>` (attention),
+  `△ AI review: worth a look · <category> · <title>` (review), `✓ AI review checked · <title>` (checked). The glyph is
+  coloured like the chunk header counts (red, orange, dim); the wording carries the level, so colour is never the only
+  signal.
+- Up to three rows follow, indented two spaces: the failure scenario, or the body when there is none, ending in `…` if
+  cut. Rows are pre-wrapped to the width, so they never scroll sideways.
+- A finding that is not anchored (file or line not in the diff, or the text changed) shows no rows; it is still listed
+  in the Guide panel. A finding whose line has no row in any hunk shows under the file header. Rows inside a reviewed
+  (collapsed) hunk are hidden with it.
+- `:guide findings` hides and shows the rows (default shown); `:guide off` hides them with everything else.
+- `f` / `F` move to the next / previous anchored finding in diff order, landing like a tour stop (the hunk opens, the
+  cursor goes to the finding's line). No wrap-around: at the ends the message is `last finding` / `first finding`; with
+  no anchored finding, `no findings in the diff`. Like the other guide keys they exist only while a guide is loaded
+  and shown.
+- The rows are read-only and never reach the export.
 
 ## Approving a chunk
 

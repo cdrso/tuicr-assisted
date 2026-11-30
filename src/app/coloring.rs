@@ -124,6 +124,7 @@ impl AnnotatedLine {
             // Exhaustive list to force new variants to be considered.
             Self::PrInfoLine { .. }
             | Self::GuideChunkHeader { .. } // guide:
+            | Self::GuideFinding { .. } // guide:
             | Self::IssueCommentsHeader
             | Self::IssueComment { .. }
             | Self::ReviewCommentsHeader

@@ -495,6 +495,56 @@ pub(super) fn render_remote_threads_outside_hunks(
     }
 }
 
+/// guide: draw the rows of one finding block, as `App::guide_finding_rows` lays them out (pre-wrapped, one
+/// row each). Spans: indicator, then the glyph + title in the finding colour or the dim body text. The text
+/// never starts with a sniffed overlay prefix (`@@`, `═══ `, box characters).
+pub(super) fn append_guide_finding_block(
+    app: &App,
+    lines: &mut Vec<Line<'_>>,
+    line_idx: &mut usize,
+    current_line_idx: usize,
+    finding_pos: usize,
+) {
+    for row in app.guide_finding_rows(finding_pos, app.diff_state.viewport_width) {
+        let indicator = Span::styled(
+            cursor_indicator_spaced(*line_idx, current_line_idx),
+            styles::current_line_indicator_style(&app.theme),
+        );
+        let mut spans = vec![indicator];
+        if row.is_title {
+            let mut chars = row.text.chars();
+            let glyph = chars.next().map(String::from).unwrap_or_default();
+            spans.push(Span::styled(
+                glyph,
+                styles::guide_finding_style(&app.theme, row.level),
+            ));
+            spans.push(Span::styled(
+                chars.as_str().to_string(),
+                styles::guide_note_style(&app.theme),
+            ));
+        } else {
+            spans.push(Span::styled(row.text, styles::guide_note_style(&app.theme)));
+        }
+        lines.push(Line::from(spans));
+        *line_idx += 1;
+    }
+}
+
+/// guide: the finding blocks anchored at `(line, side)` of `file`, right below the line's other rows.
+pub(super) fn append_guide_findings_at(
+    app: &App,
+    lines: &mut Vec<Line<'_>>,
+    line_idx: &mut usize,
+    current_line_idx: usize,
+    file: &DiffFile,
+    line: u32,
+    side: LineSide,
+) {
+    for pos in app.guide_findings_at(file, line, side) {
+        append_guide_finding_block(app, lines, line_idx, current_line_idx, pos);
+    }
+}
+
 /// Get cursor indicator with spacing (two characters for line prefixes)
 pub(super) fn cursor_indicator_spaced(line_idx: usize, current_line_idx: usize) -> &'static str {
     if line_idx == current_line_idx {
@@ -1666,6 +1716,10 @@ pub(super) fn append_file_preamble<'a>(
     }
 
     render_remote_threads_outside_hunks(lines, line_idx, current_line_idx, app, file);
+    // guide: finding rows whose line has no row in any hunk
+    for pos in app.guide_findings_outside_hunks(file) {
+        append_guide_finding_block(app, lines, line_idx, current_line_idx, pos);
+    }
 
     if file.is_too_large || file.is_binary || file.hunks.is_empty() {
         let indicator = cursor_indicator_spaced(*line_idx, current_line_idx);

@@ -239,6 +239,21 @@ impl App {
                 );
             }
 
+            // guide: finding rows whose line has no row in any hunk, then the per-line ones used below.
+            let guide_findings = self.guide_file_finding_rows(file);
+            for pos in self.guide_findings_outside_hunks(file) {
+                for row in 0..self
+                    .guide_finding_rows(pos, self.diff_state.viewport_width)
+                    .len()
+                {
+                    self.line_annotations.push(AnnotatedLine::GuideFinding {
+                        file_idx,
+                        finding_pos: pos,
+                        row,
+                    });
+                }
+            }
+
             if file.is_binary || file.hunks.is_empty() {
                 self.line_annotations
                     .push(AnnotatedLine::BinaryOrEmpty { file_idx });
@@ -360,6 +375,7 @@ impl App {
                                 &remote_index,
                                 self.diff_state.viewport_width,
                                 commit_set.as_ref(),
+                                &guide_findings, // guide:
                             );
                         }
                         DiffViewMode::SideBySide => {
@@ -374,6 +390,7 @@ impl App {
                                 &remote_index,
                                 self.diff_state.viewport_width,
                                 commit_set.as_ref(),
+                                &guide_findings, // guide:
                             );
                         }
                     }
@@ -590,6 +607,28 @@ impl App {
         }
     }
 
+    /// guide: one annotation per row of every finding block anchored at `(line, side)`. `findings` is
+    /// `(finding_pos, line, side, rows)` for the file being built.
+    fn push_guide_findings(
+        annotations: &mut Vec<AnnotatedLine>,
+        file_idx: usize,
+        findings: &[(usize, u32, LineSide, usize)],
+        line: u32,
+        side: LineSide,
+    ) {
+        for &(finding_pos, l, s, rows) in findings {
+            if l == line && s == side {
+                for row in 0..rows {
+                    annotations.push(AnnotatedLine::GuideFinding {
+                        file_idx,
+                        finding_pos,
+                        row,
+                    });
+                }
+            }
+        }
+    }
+
     /// Build annotations for unified diff mode (one annotation per diff line)
     #[allow(clippy::too_many_arguments)]
     fn build_unified_diff_annotations(
@@ -603,6 +642,7 @@ impl App {
         remote_index: &RemoteThreadIndex,
         viewport_width: usize,
         commit_set: Option<&std::collections::HashSet<String>>,
+        guide_findings: &[(usize, u32, LineSide, usize)], // guide:
     ) {
         for (line_idx, diff_line) in lines.iter().enumerate() {
             annotations.push(AnnotatedLine::DiffLine {
@@ -632,6 +672,13 @@ impl App {
                     old_ln,
                     LineSide::Old,
                 );
+                Self::push_guide_findings(
+                    annotations,
+                    file_idx,
+                    guide_findings,
+                    old_ln,
+                    LineSide::Old,
+                ); // guide:
             }
 
             // Line comments on new side (added/context lines)
@@ -653,6 +700,13 @@ impl App {
                     new_ln,
                     LineSide::New,
                 );
+                Self::push_guide_findings(
+                    annotations,
+                    file_idx,
+                    guide_findings,
+                    new_ln,
+                    LineSide::New,
+                ); // guide:
             }
         }
     }
@@ -670,6 +724,7 @@ impl App {
         remote_index: &RemoteThreadIndex,
         viewport_width: usize,
         commit_set: Option<&std::collections::HashSet<String>>,
+        guide_findings: &[(usize, u32, LineSide, usize)], // guide:
     ) {
         let mut i = 0;
         while i < lines.len() {
@@ -708,6 +763,13 @@ impl App {
                                 ln,
                                 side,
                             );
+                            Self::push_guide_findings(
+                                annotations,
+                                file_idx,
+                                guide_findings,
+                                ln,
+                                side,
+                            ); // guide:
                         }
                     }
 
@@ -775,6 +837,13 @@ impl App {
                                 old_ln,
                                 LineSide::Old,
                             );
+                            Self::push_guide_findings(
+                                annotations,
+                                file_idx,
+                                guide_findings,
+                                old_ln,
+                                LineSide::Old,
+                            ); // guide:
                         }
                         Self::push_comments(
                             annotations,
@@ -794,6 +863,13 @@ impl App {
                                 new_ln,
                                 LineSide::New,
                             );
+                            Self::push_guide_findings(
+                                annotations,
+                                file_idx,
+                                guide_findings,
+                                new_ln,
+                                LineSide::New,
+                            ); // guide:
                         }
                     }
 
@@ -827,6 +903,13 @@ impl App {
                             new_ln,
                             LineSide::New,
                         );
+                        Self::push_guide_findings(
+                            annotations,
+                            file_idx,
+                            guide_findings,
+                            new_ln,
+                            LineSide::New,
+                        ); // guide:
                     }
 
                     i += 1;

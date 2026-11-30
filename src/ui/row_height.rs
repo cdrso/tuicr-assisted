@@ -85,6 +85,8 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
 
         // guide: pre-wrapped by `App::guide_header_rows`, one row each.
         AnnotatedLine::GuideChunkHeader { .. } => 1,
+        // guide: pre-wrapped by `App::guide_finding_rows`, one row each.
+        AnnotatedLine::GuideFinding { .. } => 1,
 
         AnnotatedLine::SideBySideLine {
             file_idx,
@@ -263,6 +265,19 @@ fn full_row_text(app: &App, idx: usize, annotation: &AnnotatedLine) -> String {
         } => {
             let text = app
                 .guide_header_rows(*file_idx, *hunk_idx, app.diff_state.viewport_width)
+                .into_iter()
+                .nth(*row)
+                .map(|r| r.text)
+                .unwrap_or_default();
+            format!("{indicator_spaced}{text}")
+        }
+
+        // guide: the same pre-wrapped text the renderer draws.
+        AnnotatedLine::GuideFinding {
+            finding_pos, row, ..
+        } => {
+            let text = app
+                .guide_finding_rows(*finding_pos, app.diff_state.viewport_width)
                 .into_iter()
                 .nth(*row)
                 .map(|r| r.text)

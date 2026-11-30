@@ -484,6 +484,16 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                             LineSide::Old,
                             &mut comment_bars,
                         );
+                        // guide: finding rows under this line
+                        crate::ui::diff_view::append_guide_findings_at(
+                            app,
+                            &mut lines,
+                            &mut line_idx,
+                            current_line_idx,
+                            file,
+                            old_ln,
+                            LineSide::Old,
+                        );
 
                         // Render inline input for new line comment (old side)
                         if is_line_comment_mode && app.editing_comment_id.is_none() {
@@ -669,6 +679,16 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                             new_ln,
                             LineSide::New,
                             &mut comment_bars,
+                        );
+                        // guide: finding rows under this line
+                        crate::ui::diff_view::append_guide_findings_at(
+                            app,
+                            &mut lines,
+                            &mut line_idx,
+                            current_line_idx,
+                            file,
+                            new_ln,
+                            LineSide::New,
                         );
 
                         // Render inline input for new line comment (new side)

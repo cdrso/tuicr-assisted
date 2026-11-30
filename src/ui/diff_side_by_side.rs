@@ -1085,6 +1085,18 @@ fn render_context_line_side_by_side(
                 line_idx,
                 lines,
             );
+            // guide: finding rows under this line
+            if let Some(file) = ctx.app.diff_files.get(file_idx) {
+                crate::ui::diff_view::append_guide_findings_at(
+                    ctx.app,
+                    lines,
+                    &mut line_idx,
+                    ctx.current_line_idx,
+                    file,
+                    line_no,
+                    side,
+                );
+            }
         }
     }
 
@@ -1279,6 +1291,18 @@ fn render_deletion_addition_pair_side_by_side(
                     line_idx,
                     lines,
                 );
+                // guide: finding rows under this line
+                if let Some(file) = ctx.app.diff_files.get(file_idx) {
+                    crate::ui::diff_view::append_guide_findings_at(
+                        ctx.app,
+                        lines,
+                        &mut line_idx,
+                        ctx.current_line_idx,
+                        file,
+                        old_ln,
+                        LineSide::Old,
+                    );
+                }
             }
         }
 
@@ -1308,6 +1332,18 @@ fn render_deletion_addition_pair_side_by_side(
                     line_idx,
                     lines,
                 );
+                // guide: finding rows under this line
+                if let Some(file) = ctx.app.diff_files.get(file_idx) {
+                    crate::ui::diff_view::append_guide_findings_at(
+                        ctx.app,
+                        lines,
+                        &mut line_idx,
+                        ctx.current_line_idx,
+                        file,
+                        new_ln,
+                        LineSide::New,
+                    );
+                }
             }
         }
     }
@@ -1416,6 +1452,18 @@ fn render_standalone_addition_side_by_side(
                 line_idx,
                 lines,
             );
+            // guide: finding rows under this line
+            if let Some(file) = ctx.app.diff_files.get(file_idx) {
+                crate::ui::diff_view::append_guide_findings_at(
+                    ctx.app,
+                    lines,
+                    &mut line_idx,
+                    ctx.current_line_idx,
+                    file,
+                    new_ln,
+                    LineSide::New,
+                );
+            }
         }
     }
 
@@ -1476,6 +1524,18 @@ fn render_commit_message_line_side_by_side(
                 line_idx,
                 lines,
             );
+            // guide: finding rows under this line
+            if let Some(file) = ctx.app.diff_files.get(file_idx) {
+                crate::ui::diff_view::append_guide_findings_at(
+                    ctx.app,
+                    lines,
+                    &mut line_idx,
+                    ctx.current_line_idx,
+                    file,
+                    new_ln,
+                    LineSide::New,
+                );
+            }
         }
     }
 

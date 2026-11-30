@@ -33,6 +33,15 @@ pub struct GuideHeaderRow {
     pub risk: Option<crate::guide::model::Level>,
 }
 
+/// One pre-wrapped row of a finding block under its diff line (SPEC §8.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuideFindingRow {
+    pub text: String,
+    pub level: crate::guide::model::FindingLevel,
+    /// First row of the block: its leading glyph is drawn in the finding colour.
+    pub is_title: bool,
+}
+
 /// What Enter does on a selectable panel row (SPEC §8.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelTarget {
@@ -80,6 +89,8 @@ pub struct GuideState {
     /// Width the panel was last rendered at; key handling lays rows out at this width.
     pub panel_width: usize,
     pub panel_expanded: Vec<PanelSection>,
+    /// `:guide findings` toggles the finding rows under their diff lines (default shown).
+    pub findings_visible: bool,
     /// (mtime, len) of the guide file at the last read attempt; `None` when it could not be read.
     stamp: Option<(SystemTime, u64)>,
     last_poll: Option<Instant>,
@@ -100,6 +111,7 @@ impl Default for GuideState {
             panel_viewport: 0,
             panel_width: 80,
             panel_expanded: Vec::new(),
+            findings_visible: true,
             stamp: None,
             last_poll: None,
         }
@@ -236,6 +248,182 @@ impl App {
                 is_title: false,
                 risk: None,
             }));
+        }
+        rows
+    }
+
+    /// Finding rows are drawn only while the guide is loaded, decorations are on and findings are shown.
+    pub(crate) fn guide_findings_shown(&self) -> bool {
+        self.guide.decorations
+            && self.guide.findings_visible
+            && self
+                .guide
+                .loaded
+                .as_ref()
+                .is_some_and(|l| !l.anchored.findings.is_empty())
+    }
+
+    /// `(finding_pos, line, side)` of the anchored findings on `file` (`finding_pos` indexes
+    /// `anchored.findings`). Empty when finding rows are not shown.
+    fn guide_file_findings(&self, file: &DiffFile) -> Vec<(usize, u32, LineSide)> {
+        use crate::guide::model::Side;
+        if !self.guide_findings_shown() {
+            return Vec::new();
+        }
+        let Some(loaded) = &self.guide.loaded else {
+            return Vec::new();
+        };
+        loaded
+            .anchored
+            .findings
+            .iter()
+            .enumerate()
+            .filter(|(_, af)| af.path == *file.display_path())
+            .filter_map(|(pos, af)| {
+                let f = loaded.guide.findings.get(af.finding_idx)?;
+                let side = match f.side {
+                    Side::New => LineSide::New,
+                    Side::Old => LineSide::Old,
+                };
+                Some((pos, f.line, side))
+            })
+            .collect()
+    }
+
+    /// `(finding_pos, line, side, rows)` for the findings anchored on `file`; what the annotation builders push.
+    pub(crate) fn guide_file_finding_rows(
+        &self,
+        file: &DiffFile,
+    ) -> Vec<(usize, u32, LineSide, usize)> {
+        let width = self.diff_state.viewport_width;
+        self.guide_file_findings(file)
+            .into_iter()
+            .map(|(pos, line, side)| (pos, line, side, self.guide_finding_rows(pos, width).len()))
+            .collect()
+    }
+
+    /// Positions of the findings anchored at `(line, side)` of `file`, in guide order.
+    pub(crate) fn guide_findings_at(
+        &self,
+        file: &DiffFile,
+        line: u32,
+        side: LineSide,
+    ) -> Vec<usize> {
+        self.guide_file_findings(file)
+            .into_iter()
+            .filter(|&(_, l, s)| l == line && s == side)
+            .map(|(pos, _, _)| pos)
+            .collect()
+    }
+
+    /// Positions of the findings whose line has no row in any hunk of `file`; they render under the file
+    /// header (the remote-thread rule, `remote_threads_outside_hunks`).
+    pub(crate) fn guide_findings_outside_hunks(&self, file: &DiffFile) -> Vec<usize> {
+        let has_row = |line: u32, side: LineSide| {
+            file.hunks
+                .iter()
+                .flat_map(|h| h.lines.iter())
+                .any(|l| match side {
+                    LineSide::New => l.new_lineno == Some(line),
+                    LineSide::Old => l.old_lineno == Some(line),
+                })
+        };
+        self.guide_file_findings(file)
+            .into_iter()
+            .filter(|&(_, line, side)| !has_row(line, side))
+            .map(|(pos, _, _)| pos)
+            .collect()
+    }
+
+    /// Total finding rows under the lines of one hunk (mirrors for the height math).
+    pub(crate) fn guide_finding_row_count_in_hunk(
+        &self,
+        findings: &[(usize, u32, LineSide, usize)],
+        hunk: &crate::model::DiffHunk,
+    ) -> usize {
+        let mut total = 0;
+        for l in &hunk.lines {
+            for (line, side) in [(l.old_lineno, LineSide::Old), (l.new_lineno, LineSide::New)] {
+                let Some(line) = line else { continue };
+                total += findings
+                    .iter()
+                    .filter(|&&(_, fl, fs, _)| fl == line && fs == side)
+                    .map(|&(_, _, _, rows)| rows)
+                    .sum::<usize>();
+            }
+        }
+        total
+    }
+
+    /// Total finding rows of `file` that sit under the file header (mirrors for the height math).
+    pub(crate) fn guide_finding_row_count_outside_hunks(&self, file: &DiffFile) -> usize {
+        let width = self.diff_state.viewport_width;
+        self.guide_findings_outside_hunks(file)
+            .into_iter()
+            .map(|pos| self.guide_finding_rows(pos, width).len())
+            .sum()
+    }
+
+    /// The rows of the finding block under its diff line (SPEC §8.6): the single source of row text and count
+    /// for `rebuild_annotations`, both renderers, `file_render_body_height` and `annotation_row_height`.
+    /// `finding_pos` indexes `anchored.findings`; `width` is the full row width (2 columns are reserved for the
+    /// cursor indicator). Empty when the rows are not shown or `finding_pos` is out of range.
+    pub(crate) fn guide_finding_rows(
+        &self,
+        finding_pos: usize,
+        width: usize,
+    ) -> Vec<GuideFindingRow> {
+        use crate::guide::model::{FindingLevel, Source};
+        if !self.guide_findings_shown() {
+            return Vec::new();
+        }
+        let Some(loaded) = &self.guide.loaded else {
+            return Vec::new();
+        };
+        let Some(finding) = loaded
+            .anchored
+            .findings
+            .get(finding_pos)
+            .and_then(|af| loaded.guide.findings.get(af.finding_idx))
+        else {
+            return Vec::new();
+        };
+        let avail = if width == 0 { 80 } else { width }.saturating_sub(2).max(1);
+        let label = source_label(&finding.source.unwrap_or(Source::Judge));
+        let squash = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = squash(&finding.title);
+        let category = format!("{:?}", finding.category).to_lowercase();
+        let glyph = finding_symbol(finding.level);
+        let head = match finding.level {
+            FindingLevel::Attention => {
+                format!("{glyph} {label} flagged \u{b7} {category} \u{b7} {title}")
+            }
+            FindingLevel::Review => {
+                format!("{glyph} {label}: worth a look \u{b7} {category} \u{b7} {title}")
+            }
+            FindingLevel::Checked => format!("{glyph} {label} checked \u{b7} {title}"),
+        };
+        let mut rows = vec![GuideFindingRow {
+            text: fit_cells(&head, avail, true),
+            level: finding.level,
+            is_title: true,
+        }];
+        let detail = if finding.failure_scenario.trim().is_empty() {
+            finding.body.as_str()
+        } else {
+            finding.failure_scenario.as_str()
+        };
+        let detail = squash(detail);
+        if !detail.is_empty() {
+            rows.extend(
+                wrap_block("  ", 2, &detail, avail, 3)
+                    .into_iter()
+                    .map(|text| GuideFindingRow {
+                        text,
+                        level: finding.level,
+                        is_title: false,
+                    }),
+            );
         }
         rows
     }
@@ -582,6 +770,8 @@ impl App {
             crate::input::GuideAction::NextStop => self.guide_next_stop(),
             crate::input::GuideAction::PrevStop => self.guide_prev_stop(),
             crate::input::GuideAction::Approve => self.guide_approve_current_chunk(),
+            crate::input::GuideAction::NextFinding => self.guide_step_finding(true),
+            crate::input::GuideAction::PrevFinding => self.guide_step_finding(false),
             crate::input::GuideAction::TogglePanel => self.toggle_guide_panel(),
             crate::input::GuideAction::PanelDown => self.guide_panel_move(true),
             crate::input::GuideAction::PanelUp => self.guide_panel_move(false),
@@ -589,6 +779,152 @@ impl App {
             crate::input::GuideAction::PanelScrollDown => self.guide_panel_scroll(true, None),
             crate::input::GuideAction::PanelScrollUp => self.guide_panel_scroll(false, None),
         }
+    }
+
+    /// `f` / `F`: the next / previous anchored finding in diff order, landed on like a tour stop.
+    fn guide_step_finding(&mut self, forward: bool) {
+        use crate::guide::model::Side;
+        let Some(loaded) = &self.guide.loaded else {
+            return;
+        };
+        // (key, finding idx, anchored) with key = (file, hunk, line within the hunk), diff order.
+        let mut list: Vec<((i64, i64, i64), crate::guide::model::Finding, _)> = Vec::new();
+        for af in &loaded.anchored.findings {
+            let Some(f) = loaded.guide.findings.get(af.finding_idx) else {
+                continue;
+            };
+            let Some(file_idx) = self
+                .diff_files
+                .iter()
+                .position(|d| d.display_path() == &af.path)
+            else {
+                continue;
+            };
+            if !self.file_idx_passes_filter(file_idx) {
+                continue;
+            }
+            let Some(line_idx) = self.diff_files[file_idx]
+                .hunks
+                .get(af.hunk_idx)
+                .and_then(|h| {
+                    h.lines.iter().position(|l| match f.side {
+                        Side::New => l.new_lineno == Some(f.line),
+                        Side::Old => l.old_lineno == Some(f.line),
+                    })
+                })
+            else {
+                continue;
+            };
+            list.push((
+                (file_idx as i64, af.hunk_idx as i64, line_idx as i64),
+                f.clone(),
+                af.clone(),
+            ));
+        }
+        if list.is_empty() {
+            self.set_message("no findings in the diff");
+            return;
+        }
+        list.sort_by_key(|e| e.0);
+        let (lo, hi) = self.guide_cursor_key();
+        let target = if forward {
+            list.iter().find(|e| e.0 > hi)
+        } else {
+            list.iter().rev().find(|e| e.0 < lo)
+        };
+        match target.cloned() {
+            Some((_, f, af)) => self.guide_go_to_finding(&f, &af),
+            None => self.set_message(if forward {
+                "last finding"
+            } else {
+                "first finding"
+            }),
+        }
+    }
+
+    /// The cursor's place in diff order as `(file, hunk, line within the hunk)` bounds; `-1` stands for "before
+    /// the first line" (headers). Used by `f` / `F`.
+    fn guide_cursor_key(&self) -> ((i64, i64, i64), (i64, i64, i64)) {
+        let key = |f: usize, h: usize, l: usize| (f as i64, h as i64, l as i64);
+        let mut i = self
+            .diff_state
+            .cursor_line
+            .min(self.line_annotations.len().saturating_sub(1));
+        loop {
+            let found = match self.line_annotations.get(i) {
+                Some(AnnotatedLine::DiffLine {
+                    file_idx,
+                    hunk_idx,
+                    line_idx,
+                    ..
+                }) => Some((
+                    key(*file_idx, *hunk_idx, *line_idx),
+                    key(*file_idx, *hunk_idx, *line_idx),
+                )),
+                Some(AnnotatedLine::SideBySideLine {
+                    file_idx,
+                    hunk_idx,
+                    del_line_idx,
+                    add_line_idx,
+                    ..
+                }) => {
+                    let idxs = [del_line_idx, add_line_idx];
+                    let lo = idxs.iter().filter_map(|x| **x).min().unwrap_or(0);
+                    let hi = idxs.iter().filter_map(|x| **x).max().unwrap_or(0);
+                    Some((key(*file_idx, *hunk_idx, lo), key(*file_idx, *hunk_idx, hi)))
+                }
+                Some(AnnotatedLine::GuideFinding { finding_pos, .. }) => {
+                    self.guide_finding_key(*finding_pos).map(|k| (k, k))
+                }
+                Some(
+                    AnnotatedLine::HunkHeader { file_idx, hunk_idx }
+                    | AnnotatedLine::GuideChunkHeader {
+                        file_idx, hunk_idx, ..
+                    },
+                ) => {
+                    let k = (*file_idx as i64, *hunk_idx as i64, -1);
+                    Some((k, k))
+                }
+                Some(
+                    AnnotatedLine::FileHeader { file_idx }
+                    | AnnotatedLine::ReviewedBanner { file_idx }
+                    | AnnotatedLine::FileComment { file_idx, .. },
+                ) => {
+                    let k = (*file_idx as i64, -1, -1);
+                    Some((k, k))
+                }
+                _ => None,
+            };
+            if let Some(found) = found {
+                return found;
+            }
+            if i == 0 {
+                return ((-1, -1, -1), (-1, -1, -1));
+            }
+            i -= 1;
+        }
+    }
+
+    /// Diff-order key of an anchored finding (`finding_pos` indexes `anchored.findings`).
+    fn guide_finding_key(&self, finding_pos: usize) -> Option<(i64, i64, i64)> {
+        use crate::guide::model::Side;
+        let loaded = self.guide.loaded.as_ref()?;
+        let af = loaded.anchored.findings.get(finding_pos)?;
+        let f = loaded.guide.findings.get(af.finding_idx)?;
+        let file_idx = self
+            .diff_files
+            .iter()
+            .position(|d| d.display_path() == &af.path)?;
+        let line_idx = self.diff_files[file_idx]
+            .hunks
+            .get(af.hunk_idx)?
+            .lines
+            .iter()
+            .position(|l| match f.side {
+                Side::New => l.new_lineno == Some(f.line),
+                Side::Old => l.old_lineno == Some(f.line),
+            })?;
+        Some((file_idx as i64, af.hunk_idx as i64, line_idx as i64))
     }
 
     pub fn guide_next_stop(&mut self) {
@@ -843,8 +1179,24 @@ impl App {
             ("reload", "") => self.reload_guide(),
             ("off", "") => self.set_guide_decorations(false),
             ("on", "") => self.set_guide_decorations(true),
+            ("findings", "") => self.toggle_guide_findings(),
             _ => self.set_warning(format!("unknown :guide command: {args}")),
         }
+    }
+
+    /// `:guide findings`: hide or show the finding rows under their diff lines.
+    fn toggle_guide_findings(&mut self) {
+        if self.guide.path.is_none() {
+            self.set_warning("guide: none loaded (use :guide load <path>)");
+            return;
+        }
+        self.guide.findings_visible = !self.guide.findings_visible;
+        self.after_guide_anchor_change();
+        self.set_message(if self.guide.findings_visible {
+            "guide: findings shown"
+        } else {
+            "guide: findings hidden"
+        });
     }
 
     fn set_guide_decorations(&mut self, on: bool) {
@@ -1133,7 +1485,6 @@ impl App {
 
     /// Enter on a finding: reach its hunk, then the row whose line number matches on the finding's side.
     fn guide_panel_go_finding(&mut self, finding_idx: usize) {
-        use crate::guide::model::Side;
         let Some(loaded) = &self.guide.loaded else {
             return;
         };
@@ -1151,6 +1502,16 @@ impl App {
             return;
         };
         self.close_guide_panel();
+        self.guide_go_to_finding(&finding, &anchored);
+    }
+
+    /// Reach the finding's hunk like a tour stop, then the row whose line number matches on its side.
+    fn guide_go_to_finding(
+        &mut self,
+        finding: &crate::guide::model::Finding,
+        anchored: &crate::guide::anchor::AnchoredFinding,
+    ) {
+        use crate::guide::model::Side;
         let stop = crate::guide::anchor::Stop {
             path: anchored.path.clone(),
             hunk_idx: Some(anchored.hunk_idx),

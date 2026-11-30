@@ -31,6 +31,8 @@ pub fn map_guide_normal_key(app: &App, key: KeyEvent) -> Option<Action> {
         KeyCode::Char('>') => Some(Action::Guide(GuideAction::NextStop)),
         KeyCode::Char('<') => Some(Action::Guide(GuideAction::PrevStop)),
         KeyCode::Char('a') => Some(Action::Guide(GuideAction::Approve)),
+        KeyCode::Char('f') => Some(Action::Guide(GuideAction::NextFinding)),
+        KeyCode::Char('F') => Some(Action::Guide(GuideAction::PrevFinding)),
         _ => None,
     }
 }
@@ -85,8 +87,10 @@ pub fn guide_help_lines() -> Vec<Line<'static>> {
         Line::from(""),
         Line::from("  >          Next tour stop (crosses files; no wrap-around)"),
         Line::from("  <          Previous tour stop"),
+        Line::from("  f / F      Next / previous finding in the diff"),
         Line::from("  a          Approve the current chunk (again to unapprove)"),
         Line::from("  ;g         Open / close the Guide panel (j/k, Enter, > tour, Esc)"),
+        Line::from("  :guide findings  Hide / show the finding rows under their lines"),
         Line::from(""),
     ]
 }

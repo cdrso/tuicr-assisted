@@ -1228,6 +1228,9 @@ impl App {
             );
         }
 
+        comment_lines += self.guide_finding_row_count_outside_hunks(file); // guide:
+        let guide_findings = self.guide_file_finding_rows(file); // guide:
+
         if file.is_binary || file.hunks.is_empty() {
             content_lines = 1;
         } else {
@@ -1261,6 +1264,7 @@ impl App {
                 if self.should_collapse_hunk(file_idx, hunk_idx) {
                     continue;
                 }
+                comment_lines += self.guide_finding_row_count_in_hunk(&guide_findings, hunk); // guide:
 
                 // Count diff lines based on view mode
                 match self.diff_view_mode {
