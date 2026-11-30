@@ -52,11 +52,12 @@ on what your agent can do, it states the requirement rather than a tool name.
    Do not describe risk, and do not rate your own work.
 
 5. **Run the judge in a fresh context.** The judge must not see this conversation; that is what makes it
-   independent. Use the first of these your agent supports:
-   - A subagent that starts with an empty context (for example Claude Code's Agent tool with `general-purpose`, or
-     an OpenCode subagent). Do not fork this conversation into it.
-   - A separate non-interactive run of your agent's CLI from the repo root (for example `claude -p`, `codex exec`,
-     `opencode run`). It needs read access to the repo and write access to `$OUT`.
+   independent. Start exactly one judge, with the first of these your agent supports:
+   - A subagent that starts with an empty context (for example Claude Code's Agent tool with `general-purpose`,
+     Codex's `spawn_agent` with `fork_turns: "none"`, or an OpenCode subagent). Do not fork this conversation into it.
+   - Only if your agent has no subagents: a separate non-interactive run of your agent's CLI from the repo root (for
+     example `claude -p`, `codex exec`, `opencode run`). It needs read access to the repo, write access to `$OUT`
+     and the network; in a sandbox, it has to run outside it.
    Model: the one the user names, otherwise your agent's default. Prompt = the full text of `$JUDGE_MD`, then:
    ```
    Numbered diff: $OUT/NAME.diff.txt
@@ -65,7 +66,9 @@ on what your agent can do, it states the requirement rather than a tool name.
    Repo (read-only): R
    Write your JSON to: $OUT/NAME.judge.json
    ```
-   Wait for it. Read `$OUT/NAME.judge.json`; if missing or not JSON, run one repair round (step 7), else stop.
+   Wait for it to finish. A review takes several minutes: keep waiting while it runs, and never start a second judge
+   meanwhile (both would write the same file). Then read `$OUT/NAME.judge.json`; if missing or not JSON, run one
+   repair round (step 7), else stop.
 
 6. **Merge into one guide.** One command, no hand-assembly:
    ```bash
@@ -74,7 +77,8 @@ on what your agent can do, it states the requirement rather than a tool name.
      -o "$OUT/NAME.json.tmp"
    ```
    Pass `--author` only if the author file exists. `--scope worktree` for `-w`, `range` for `-r`. `--model` is the
-   judge's exact model id if you know it, otherwise the name you used. It prints
+   judge's model id: the one you chose, else your agent's configured model (a subagent usually runs on yours; for
+   example `model` in `~/.codex/config.toml`). Never a placeholder such as "default". It prints
    `merged: N chunks, M findings, K files`. Do not add `checks` unless you ran real tests.
    Field rules (the script applies them): author notes supply `task`/`summary`/`claims`/`walkthrough`
    (`walkthrough_source: "author"`, else the judge's, `"judge"`); judge chunks/files/findings pass through unchanged,
@@ -94,10 +98,11 @@ on what your agent can do, it states the requirement rather than a tool name.
    `check` again on the final path if the file was touched after `--fix`.
 
 9. **Open it in tuicr.** `--guide` needs a tuicr built from the repository this skill ships in; an upstream release
-   does not have it. Take the first candidate that has it: `tuicr` on `PATH`, then that repository's release build.
+   does not have it. Take the first candidate that has it: `tuicr` on `PATH`, then cargo's install directory (an
+   agent's shell may not have it on `PATH`), then that repository's release build.
    ```bash
    TUICR=""
-   for c in tuicr "$(realpath "$SKILL_DIR/../..")/target/release/tuicr"; do
+   for c in tuicr "${CARGO_HOME:-$HOME/.cargo}/bin/tuicr" "$(realpath "$SKILL_DIR/../..")/target/release/tuicr"; do
      "$c" --help 2>/dev/null | grep -q -- '--guide' && { TUICR=$c; break; }
    done
    ```
