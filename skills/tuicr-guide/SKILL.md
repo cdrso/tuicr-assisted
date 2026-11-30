@@ -29,8 +29,10 @@ on what your agent can do, it states the requirement rather than a tool name.
    Run everything as `python3 -I "$GUIDE_PY" ...`. Record `START=$(date +%s)`.
 
 2. **Resolve repo and target.** Repo = the git repo root of the user's request or cwd (ask if ambiguous). Target
-   `-w` (uncommitted, the default) or `-r A..B` if the user gave a range. Add `--include-untracked` to `facts` and
-   `numbered-diff` only if the user asks for untracked files. Use the same repo and target in every command below.
+   `-w` (uncommitted changes, the default) or `-r A..B` if the user gave a range. With `-w`, untracked files that are
+   not ignored are part of the change, as in tuicr by default. If tuicr's config sets `include_untracked = false`
+   (`${XDG_CONFIG_HOME:-$HOME/.config}/tuicr/config.toml`), add `--no-untracked` to `facts`, `numbered-diff` and
+   `check`. Use the same repo and target in every command below.
    Work dir: `OUT=${TMPDIR:-/tmp}/tuicr-guide; mkdir -p "$OUT"`; name = `basename` of the repo root.
 
 3. **Gather facts and the diff.**

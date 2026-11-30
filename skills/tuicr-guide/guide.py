@@ -46,6 +46,7 @@ def git(repo, *args, check=True):
 class Target:
     worktree: bool
     spec: str = ""
+    untracked: bool = True  # worktree only; tuicr's include_untracked defaults to true
 
     def diff_args(self):
         if self.worktree:
@@ -184,7 +185,7 @@ def untracked_file(repo, rel):
     return f
 
 
-def load_diff(repo, target, untracked=False):
+def load_diff(repo, target):
     base = ["diff", *DIFF_FLAGS, *target.diff_args()]
     entries = parse_name_status(git(repo, "diff", "--name-status", "-z", *DIFF_FLAGS, *target.diff_args()))
     sections = parse_patch(git(repo, *base[:1], "--patience", *base[1:]))
@@ -193,7 +194,7 @@ def load_diff(repo, target, untracked=False):
     files = []
     for (st, old, new), (hdr, hunks) in zip(entries, sections):
         files.append(DFile(old if st[0] == "D" else new, st, old if old != new else None, hdr, hunks))
-    if untracked:
+    if target.worktree and target.untracked:
         for rel in git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0"):
             if rel and not rel.endswith("/"):
                 f = untracked_file(repo, rel)
@@ -203,7 +204,7 @@ def load_diff(repo, target, untracked=False):
 
 
 def target_from(args):
-    return Target(True) if args.w else Target(False, args.r)
+    return Target(True, untracked=not args.no_untracked) if args.w else Target(False, args.r)
 
 
 # ---- numbered-diff -----------------------------------------------------------------------------------------------
@@ -237,8 +238,8 @@ TAGS = [
 TEST_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|spec)/|(^|/)test_[^/]*$|_test\.[^/]*$|\.(test|spec)\.[^/]*$")
 
 
-def facts(repo, target, untracked):
-    files = load_diff(repo, target, untracked)
+def facts(repo, target):
+    files = load_diff(repo, target)
     tests = any(TEST_RE.search(f.path) for f in files)
     base = target.base_ref()
     now = time.time()
@@ -730,8 +731,10 @@ def cmd_merge(args):
 # ---- CLI ---------------------------------------------------------------------------------------------------------
 def add_target(p, required):
     grp = p.add_mutually_exclusive_group(required=required)
-    grp.add_argument("-w", action="store_true", help="working tree vs HEAD (git diff HEAD)")
+    grp.add_argument("-w", action="store_true", help="working tree vs HEAD (git diff HEAD) plus untracked files")
     grp.add_argument("-r", metavar="A..B", help="git diff A B")
+    p.add_argument("--no-untracked", action="store_true",
+                   help="with -w, leave untracked files out (for tuicr's include_untracked = false)")
 
 
 def main(argv=None):
@@ -741,7 +744,6 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument("--repo", required=True)
         add_target(p, True)
-        p.add_argument("--include-untracked", action="store_true")
     p = sub.add_parser("check")
     p.add_argument("guide")
     p.add_argument("--repo")
@@ -766,9 +768,9 @@ def main(argv=None):
             return cmd_merge(args)
         files_target = target_from(args)
         if args.cmd == "facts":
-            print(json.dumps(facts(args.repo, files_target, args.include_untracked), indent=2, ensure_ascii=False))
+            print(json.dumps(facts(args.repo, files_target), indent=2, ensure_ascii=False))
         else:
-            sys.stdout.write(numbered_diff(load_diff(args.repo, files_target, args.include_untracked)))
+            sys.stdout.write(numbered_diff(load_diff(args.repo, files_target)))
         return 0
     except Fail as e:
         print(f"guide.py: {e}", file=sys.stderr)

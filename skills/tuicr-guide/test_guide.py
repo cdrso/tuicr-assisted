@@ -245,8 +245,40 @@ class TestGuide(Base):
         paths = {f["path"]: f["status"] for f in json.loads(out)["files"]}
         self.assertEqual(paths["new_name.txt"][0], "R")
         self.assertEqual(paths["gone.txt"], "D")
-        rc, out, _ = cli("facts", "--repo", str(self.repo), "-w", "--include-untracked")
+        rc, out, _ = cli("facts", "--repo", str(self.repo), "-w")
         self.assertIn("new.txt", [f["path"] for f in json.loads(out)["files"]])
+        rc, out, _ = cli("facts", "--repo", str(self.repo), "-r", "HEAD~1..HEAD")
+        self.assertNotIn("new.txt", [f["path"] for f in json.loads(out)["files"]])
+
+    def untracked_repo(self):
+        self.a_txt_repo()
+        write(self.repo / "new.py", "def f():\n    return 1\n")
+        g = self.guide()
+        g["chunks"].append({"id": "C2", "title": "New file", "ranges": [{"file": "new.py", "side": "new", "start": 1,
+                                                                          "end": 2}]})
+        return g
+
+    def test_worktree_includes_untracked_files_like_tuicr(self):
+        # tuicr's include_untracked defaults to true, so a -w guide must cover the change's new files.
+        g = self.untracked_repo()
+        rc, out, err = cli("facts", "--repo", str(self.repo), "-w")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("new.py", [f["path"] for f in json.loads(out)["files"]])
+        rc, out, err = cli("numbered-diff", "--repo", str(self.repo), "-w")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("2 +     return 1", out)
+        rc, rep, err = self.check(g)
+        self.assertEqual(rc, 0, (rep, err))
+        self.assertEqual(rep["unanchored"], [], rep)
+
+    def test_no_untracked_leaves_new_files_out(self):
+        g = self.untracked_repo()
+        for cmd in ("facts", "numbered-diff"):
+            rc, out, err = cli(cmd, "--repo", str(self.repo), "-w", "--no-untracked")
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("new.py", out)
+        rc, rep, err = self.check(g, "--no-untracked")
+        self.assertIn("file not in diff", json.dumps(rep), (rep, err))
 
     def test_show_lists_tour_in_order(self):
         g = self.guide(task="t", summary="s")
