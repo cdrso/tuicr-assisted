@@ -118,6 +118,38 @@ and Draft. Inline comments land on their lines; review-level comments become the
 | Azure DevOps | `AZURE_DEVOPS_EXT_PAT`, or `az login` | Approve / Request changes cast a vote; no drafts, so Draft posts like Comment; needs a local clone | [docs/AZURE.md](docs/AZURE.md) |
 | Gerrit | `GERRIT_USERNAME` / `GERRIT_PASSWORD` | Approve votes Code-Review +2, Request changes -1; Draft keeps Gerrit drafts; needs a local clone | [docs/GERRIT.md](docs/GERRIT.md) |
 
+## Guided review
+
+A review guide is a JSON file that splits a diff into chunks in reading order, rates the risk of each chunk, and
+lists findings from a separate AI review of the change. tuicr displays the guide and records what you do with it; it
+never runs a model. The [tuicr-guide skill](skills/tuicr-guide/SKILL.md) writes guides with the coding agent you
+already use (Claude Code, Codex, OpenCode), and any other tool can write the format ([docs/GUIDE.md](docs/GUIDE.md)).
+
+```bash
+tuicr -w --guide guide.json     # any target works: -r main..HEAD, pr 125, ...
+```
+
+1. The Guide panel opens first. It shows the task, a summary, what the AI review did not check, each chunk with its
+   risk and progress, the findings, and the claims made by the agent that wrote the change.
+2. Press `Enter` on a chunk to start there, or `>` to start at the first one. Each stop has a header above its hunk
+   with the chunk title, the risk, who rated it, and the reasoning.
+3. Read the code and comment with `c` as usual. Press `a` to approve the chunk, which marks its hunks reviewed.
+4. `>` and `<` move between stops. Hunks that no chunk covers form the last stop, so every change is still shown.
+5. `<leader>g` reopens the panel. `:wq` saves; the exported review contains only your own comments.
+
+Risk is `H`, `M` or `L` (red, orange, yellow), or `?` when it was not assessed. Findings are marked `▲` (likely a
+problem), `△` (worth a look) or `✓` (checked). Both come from the AI review and are opinions, not verdicts.
+
+| Key | Action |
+|---|---|
+| `>` / `<` | Next / previous stop |
+| `a` | Approve the chunk under the cursor; press again to undo |
+| `f` / `F` | Next / previous finding (findings are shown under the line they refer to) |
+| `<leader>g` | Open or close the Guide panel |
+| `:guide findings` | Hide or show the finding rows in the diff |
+| `:guide load <path>`, `:guide reload` | Load a guide, or re-read it now (tuicr also reloads it when the file changes) |
+| `:guide off`, `:guide on` | Hide or show the guide; `off` returns the plain diff and disables these keys |
+
 ## Essential keys
 
 | Key | Action |
@@ -188,6 +220,8 @@ comments.
 | [docs/GITHUB.md](docs/GITHUB.md), [docs/GITLAB.md](docs/GITLAB.md), [docs/GITEA.md](docs/GITEA.md) | Forge setup, submit behaviour, limitations |
 | [docs/BITBUCKET.md](docs/BITBUCKET.md), [docs/AZURE.md](docs/AZURE.md), [docs/GERRIT.md](docs/GERRIT.md) | Forge setup, submit behaviour, limitations |
 | [skills/tuicr/SKILL.md](skills/tuicr/SKILL.md) | The agent skill and its split-pane wrappers |
+| [docs/GUIDE.md](docs/GUIDE.md) | Guided review: the guide format, the Guide panel and its keys |
+| [skills/tuicr-guide/SKILL.md](skills/tuicr-guide/SKILL.md) | The agent skill that writes a review guide for a diff |
 
 ## Sponsors
 
