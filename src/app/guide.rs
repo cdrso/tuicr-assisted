@@ -299,11 +299,14 @@ impl App {
         let Some(file) = self.diff_files.get(file_idx) else {
             return Vec::new();
         };
+        // A collapsed file (e.g. just approved) shows only its header row: every stop in it is under the cursor.
+        let collapsed = matches!(annotation, AnnotatedLine::FileHeader { .. })
+            && self.should_collapse_file(file_idx);
         tour.iter()
             .enumerate()
             .filter(|(_, (ci, si))| {
                 let stop = &loaded.anchored.chunks[*ci].stops[*si];
-                stop.path == *file.display_path() && stop.hunk_idx == hunk_idx
+                stop.path == *file.display_path() && (collapsed || stop.hunk_idx == hunk_idx)
             })
             .map(|(i, _)| i)
             .collect()
@@ -347,6 +350,7 @@ impl App {
         match a {
             crate::input::GuideAction::NextStop => self.guide_next_stop(),
             crate::input::GuideAction::PrevStop => self.guide_prev_stop(),
+            crate::input::GuideAction::Approve => self.guide_approve_current_chunk(),
         }
     }
 
@@ -439,34 +443,134 @@ impl App {
         Ok(())
     }
 
+    /// A stop is reviewed when its hunk key is in the session (hunk stop) or its file is reviewed (file stop).
+    fn guide_stop_reviewed(&self, stop: &crate::guide::anchor::Stop) -> bool {
+        match stop.hunk_idx {
+            Some(h) => self
+                .diff_files
+                .iter()
+                .position(|f| f.display_path() == &stop.path)
+                .is_some_and(|f| self.is_hunk_reviewed(f, h)),
+            None => self.session.is_file_reviewed(&stop.path),
+        }
+    }
+
     /// A chunk counts as approved when every one of its anchored stops is reviewed in the session.
+    fn guide_chunk_approved(&self, chunk_pos: usize) -> bool {
+        let Some(loaded) = &self.guide.loaded else {
+            return false;
+        };
+        let c = &loaded.anchored.chunks[chunk_pos];
+        !c.stops.is_empty() && c.stops.iter().all(|s| self.guide_stop_reviewed(s))
+    }
+
     fn guide_approved_counts(&self) -> (usize, usize) {
         let Some(loaded) = &self.guide.loaded else {
             return (0, 0);
         };
-        let index: std::collections::HashMap<&PathBuf, usize> = self
-            .diff_files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (f.display_path(), i))
-            .collect();
-        let approved = loaded
-            .anchored
-            .chunks
-            .iter()
-            .filter(|c| {
-                !c.stops.is_empty()
-                    && c.stops
-                        .iter()
-                        .all(|s| match (s.hunk_idx, index.get(&s.path)) {
-                            (Some(h), Some(&f)) => self.is_hunk_reviewed(f, h),
-                            (None, _) => self.session.is_file_reviewed(&s.path),
-                            _ => false,
-                        })
-            })
-            .count();
-        (approved, loaded.anchored.chunks.len())
+        let total = loaded.anchored.chunks.len();
+        let approved = (0..total).filter(|&i| self.guide_chunk_approved(i)).count();
+        (approved, total)
     }
+
+    fn guide_chunk_id(&self, chunk_pos: usize) -> String {
+        let Some(loaded) = &self.guide.loaded else {
+            return String::new();
+        };
+        loaded.anchored.chunks[chunk_pos]
+            .chunk_idx
+            .and_then(|g| loaded.guide.chunks.get(g))
+            .map_or("\u{2014}".to_string(), |c| c.id.clone())
+    }
+
+    /// `a`: approve the current chunk, or unapprove it when it is already fully approved (SPEC §8.5).
+    /// Marks hunks by idempotent insert of their review key, never through the `R` toggle. The cursor stays.
+    pub fn guide_approve_current_chunk(&mut self) {
+        let Some(ci) = self.guide_current_chunk() else {
+            self.set_warning("not in a guide chunk");
+            return;
+        };
+        let stops = self.guide.loaded.as_ref().unwrap().anchored.chunks[ci]
+            .stops
+            .clone();
+        let approve = !self.guide_chunk_approved(ci);
+        let cursor_anchor = self.capture_guide_cursor_anchor();
+        self.revealed_reviewed_hunk = None;
+        for stop in &stops {
+            let Some(file_idx) = self
+                .diff_files
+                .iter()
+                .position(|f| f.display_path() == &stop.path)
+            else {
+                continue;
+            };
+            let all_hunk_keys: Vec<String> = (0..self.diff_files[file_idx].hunks.len())
+                .filter_map(|h| self.diff_files[file_idx].hunk_review_key(h))
+                .collect();
+            let key = stop
+                .hunk_idx
+                .and_then(|h| self.diff_files[file_idx].hunk_review_key(h));
+            let Some(review) = self.session.get_file_mut(&stop.path) else {
+                continue;
+            };
+            let was_reviewed = review.reviewed;
+            match (stop.hunk_idx, key) {
+                (Some(_), Some(key)) => {
+                    if approve {
+                        review.reviewed_hunks.insert(key);
+                        review.reviewed = all_hunk_keys
+                            .iter()
+                            .all(|k| review.reviewed_hunks.contains(k));
+                    } else {
+                        review.reviewed_hunks.remove(&key);
+                        review.reviewed = false;
+                    }
+                }
+                (None, _) => review.reviewed = approve,
+                _ => {}
+            }
+            if review.reviewed != was_reviewed {
+                self.revealed_reviewed_file = None;
+                self.collapse_override.remove(&stop.path);
+            }
+        }
+        self.dirty = true;
+        self.rebuild_annotations();
+        if let Some(anchor) = &cursor_anchor {
+            self.restore_guide_cursor_anchor(anchor);
+        }
+        // Approving can hide the cursor's file (hide-reviewed): follow upstream's advance behaviour.
+        let cursor_file = self.diff_state.current_file_idx;
+        if !self.file_idx_passes_filter(cursor_file) {
+            self.advance_past_hidden_file(cursor_file);
+        }
+        let id = self.guide_chunk_id(ci);
+        let total = self.guide.loaded.as_ref().unwrap().anchored.chunks.len();
+        if !approve {
+            self.set_message(format!("unapproved {id}"));
+            return;
+        }
+        let open = |i: &usize| !self.guide_chunk_approved(*i) && self.guide_chunk_has_stops(*i);
+        let after = (ci + 1..total).find(open);
+        let before = (0..ci).find(open);
+        let msg = match (after, before) {
+            (Some(n), _) => format!("approved {id} \u{b7} > for {}", self.guide_chunk_id(n)),
+            (None, Some(b)) => format!(
+                "approved {id} \u{b7} {} still open (<)",
+                self.guide_chunk_id(b)
+            ),
+            (None, None) => format!("approved {id} \u{b7} tour complete"),
+        };
+        self.set_message(msg);
+    }
+
+    fn guide_chunk_has_stops(&self, chunk_pos: usize) -> bool {
+        self.guide
+            .loaded
+            .as_ref()
+            .is_some_and(|l| !l.anchored.chunks[chunk_pos].stops.is_empty())
+    }
+
     /// `:guide` and its subcommands (SPEC §8.2). Bare `:guide` shows the status until the panel exists.
     pub fn run_guide_command(&mut self, args: &str) {
         let args = args.trim();

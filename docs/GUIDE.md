@@ -20,7 +20,7 @@ Inside tuicr:
 | `:guide` | Show the guide status as a message |
 | `:guide load <path>` | Load the guide at `<path>`; a successful load replaces the current guide, a failed load keeps it |
 | `:guide reload` | Re-read the guide file now |
-| `:guide off` | Hide all guide decorations (the plain diff, as if no guide were loaded) |
+| `:guide off` | Hide all guide decorations and turn the guide keys (`>` `<` `a`) off too (the plain diff, as if no guide were loaded) |
 | `:guide on` | Show them again |
 
 The header carries a status segment while a guide path is set:
@@ -63,6 +63,7 @@ While a guide is loaded, two keys walk it. They do not exist without a guide.
 |---|---|
 | `>` | Go to the next stop of the tour |
 | `<` | Go to the previous stop |
+| `a` | Approve the current chunk (see Approving below) |
 
 The tour is the chunks' stops in guide order, then the implicit "Not in any chunk" chunk. A stop is a hunk (or a
 whole file, for a binary or hunk-less file); `>` and `<` put the cursor on its hunk header, honouring
@@ -73,7 +74,17 @@ mirrors this. A hunk that belongs to several chunks counts as its occurrence at 
 
 There is no wrap-around: at the end the message is `end of tour · N/M chunks approved`, at the start
 `start of tour`. A stop in a file hidden by a filter is skipped with `skipped <path> (hidden by a filter)`.
-While a guide is loaded the hint line leads with `> next stop`.
+While a guide is loaded and shown the hint line leads with `> next stop · a approve`; after `:guide off` the keys and the hint are gone.
+
+## Approving a chunk
+
+`a` acts on the current chunk (the chunk of the stop under the cursor, using the same bookmark rule for a hunk shared
+by several chunks). If any of its anchored hunks is unreviewed, all of them are marked reviewed; otherwise all are
+unmarked. These are the same per-hunk reviewed marks `R` sets, saved with the session. When this leaves every hunk of a
+file reviewed, the file itself is marked reviewed too (`Files · n/m`), and unapproving clears it. The cursor does not
+move, so pressing `a` twice never approves a chunk you have not seen. The message names the next step:
+`approved C1 · > for C2`, `approved C3 · C1 still open (<)`, `approved C3 · tour complete` or `unapproved C1`. Off a stop it
+shows `not in a guide chunk`.
 
 ## Format, version 1
 

@@ -709,3 +709,295 @@ fn failed_guide_load_keeps_current_guide() {
         app.guide_status_text()
     );
 }
+
+// ---- T5: approve (`a`), D26 ----
+
+fn reviewed_keys(app: &App, file_idx: usize) -> usize {
+    let path = app.diff_files[file_idx].display_path();
+    app.session.files.get(path).unwrap().reviewed_hunks.len()
+}
+
+fn file_reviewed(app: &App, file_idx: usize) -> bool {
+    app.session
+        .is_file_reviewed(app.diff_files[file_idx].display_path())
+}
+
+/// Three files; C1 spans a and b, C2 is c.
+fn three_files() -> (App, tempfile::TempDir) {
+    let (mut app, _) = app_with(vec![
+        file("src/a.rs", "    let x = 1;"),
+        file("src/b.rs", "    let y = 1;"),
+        file("src/c.rs", "    let z = 1;"),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    let c1 = r#"{"id":"C1","title":"T","ranges":[
+        {"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"},
+        {"file":"src/b.rs","side":"new","start":2,"end":2,"anchor_text":"let y = 1;"}]}"#;
+    write(
+        &path,
+        &guide_json(&[c1.to_string(), chunk("C2", "src/c.rs", "let z = 1;")]),
+    );
+    app.load_guide(path);
+    (app, dir)
+}
+
+#[test]
+fn approve_marks_every_stop_across_files() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert_eq!(reviewed_keys(&app, 0), 1);
+    assert_eq!(reviewed_keys(&app, 1), 1);
+    assert_eq!(reviewed_keys(&app, 2), 0);
+    assert!(app.dirty);
+    assert_eq!(app.session.reviewed_count(), 2);
+}
+
+#[test]
+fn approve_again_unapproves() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    // Reviewed hunks collapse; the cursor is still on the stop's file.
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "unapproved C1");
+    assert_eq!(reviewed_keys(&app, 0), 0);
+    assert_eq!(reviewed_keys(&app, 1), 0);
+    assert!(!file_reviewed(&app, 0));
+}
+
+#[test]
+fn approve_partly_reviewed_chunk_approves_the_rest() {
+    let (mut app, _dir) = three_files();
+    let key = app.diff_files[0].hunk_review_key(0).unwrap();
+    let path = app.diff_files[0].display_path().clone();
+    app.session
+        .get_file_mut(&path)
+        .unwrap()
+        .reviewed_hunks
+        .insert(key);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert_eq!(reviewed_keys(&app, 0), 1, "idempotent insert");
+    assert_eq!(reviewed_keys(&app, 1), 1);
+    assert!(
+        message(&app).starts_with("approved C1"),
+        "{}",
+        message(&app)
+    );
+}
+
+#[test]
+fn approve_keeps_cursor_and_names_next_chunk() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    let before = cursor_hunk(&app);
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C1 · > for C2");
+    assert_eq!(app.guide.tour_pos, Some(0));
+    assert_eq!(app.diff_state.current_file_idx, 0);
+    assert!(before.is_some());
+}
+
+#[test]
+fn approve_names_earlier_open_chunk_then_tour_complete() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    app.guide_next_stop();
+    app.guide_next_stop(); // C2
+    assert_eq!(app.guide_current_chunk(), Some(1));
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C2 · C1 still open (<)");
+    app.guide_prev_stop();
+    app.guide_prev_stop();
+    app.guide_approve_current_chunk();
+    assert_eq!(app.guide_current_chunk(), Some(0));
+    assert_eq!(message(&app), "approved C1 · tour complete");
+}
+
+/// One file with two hunks (lines 2 and 22), one chunk each.
+fn two_hunk_app() -> (App, tempfile::TempDir) {
+    let mut f = file("src/m.rs", "    let x = 1;");
+    f.hunks.push(DiffHunk {
+        header: "@@ -20,1 +21,2 @@".to_string(),
+        lines: vec![
+            line(LineOrigin::Context, "fn other() {", Some(20), Some(21)),
+            line(LineOrigin::Addition, "    let w = 2;", None, Some(22)),
+        ],
+        old_start: 20,
+        old_count: 1,
+        new_start: 21,
+        new_count: 2,
+    });
+    f.content_hash = DiffFile::compute_content_hash(&f.hunks);
+    let (mut app, _) = app_with(vec![f]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    let c2 = r#"{"id":"C2","title":"U","ranges":[
+        {"file":"src/m.rs","side":"new","start":22,"end":22,"anchor_text":"let w = 2;"}]}"#;
+    write(
+        &path,
+        &guide_json(&[chunk("C1", "src/m.rs", "let x = 1;"), c2.to_string()]),
+    );
+    app.load_guide(path);
+    (app, dir)
+}
+
+#[test]
+fn approve_completing_a_file_marks_it_reviewed() {
+    let (mut app, _dir) = two_hunk_app();
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(!file_reviewed(&app, 0), "hunk 1 is still open");
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(file_reviewed(&app, 0));
+    assert_eq!(app.session.reviewed_count(), 1);
+}
+
+#[test]
+fn unapprove_clears_file_reviewed() {
+    let (mut app, _dir) = two_hunk_app();
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(file_reviewed(&app, 0));
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "unapproved C2");
+    assert!(!file_reviewed(&app, 0));
+    assert_eq!(reviewed_keys(&app, 0), 1, "C1's hunk stays reviewed");
+}
+
+#[test]
+fn approve_file_stop_marks_file_reviewed() {
+    // A file without hunks (binary, mode change) is a whole-file stop.
+    let mut b = file("src/b.rs", "");
+    b.hunks.clear();
+    b.content_hash = DiffFile::compute_content_hash(&b.hunks);
+    let (mut app, _) = app_with(vec![file("src/a.rs", "    let x = 1;"), b]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(
+        &path,
+        r#"{"guide_version":1,"chunks":[{"id":"C1","title":"T","ranges":[{"file":"src/b.rs"}]}]}"#,
+    );
+    app.load_guide(path);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(file_reviewed(&app, 1), "{}", message(&app));
+    assert_eq!(reviewed_keys(&app, 1), 0, "no hunk keys for a file stop");
+    assert!(
+        app.guide_status_text().unwrap().contains("1/2 approved"),
+        "{:?}",
+        app.guide_status_text()
+    );
+}
+
+#[test]
+fn approve_outside_chunk_warns() {
+    let (mut app, _dir) = three_files();
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "not in a guide chunk");
+    assert_eq!(app.session.reviewed_count(), 0);
+}
+
+#[test]
+fn shared_hunk_counts_for_both_chunks() {
+    let (mut app, _) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(
+        &path,
+        &guide_json(&[
+            chunk("C1", "src/a.rs", "let x = 1;"),
+            chunk("C2", "src/a.rs", "let x = 1;"),
+        ]),
+    );
+    app.load_guide(path);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(
+        app.guide_status_text().unwrap().contains("2/3 approved"),
+        "{:?}",
+        app.guide_status_text()
+    );
+}
+
+#[test]
+fn status_counts_approved_chunks() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide C1 1/2 · ? · 0/2 approved")
+    );
+    app.guide_approve_current_chunk();
+    assert_eq!(
+        app.guide_status_text().as_deref(),
+        Some("guide C1 1/2 · ? · 1/2 approved")
+    );
+}
+
+#[test]
+fn approve_key_maps_only_with_guide() {
+    let (mut app, _) = app();
+    assert_eq!(map_guide_normal_key(&app, key('a')), None);
+    let _dir = load_two(&mut app);
+    assert_eq!(
+        map_guide_normal_key(&app, key('a')),
+        Some(Action::Guide(GuideAction::Approve))
+    );
+}
+
+fn status_line(app: &App) -> String {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut terminal = Terminal::new(TestBackend::new(200, 1)).unwrap();
+    terminal
+        .draw(|f| crate::ui::status_bar::render_status_bar(f, app, f.area()))
+        .unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect()
+}
+
+#[test]
+fn hint_line_adds_approve() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.message = None;
+    assert!(
+        status_line(&app).contains("> next stop \u{b7} a approve"),
+        "{}",
+        status_line(&app)
+    );
+}
+
+#[test]
+fn guide_keys_inactive_when_guide_off() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.run_guide_command("off");
+    assert_eq!(map_guide_normal_key(&app, key('>')), None);
+    assert_eq!(map_guide_normal_key(&app, key('a')), None);
+    app.run_guide_command("on");
+    assert!(map_guide_normal_key(&app, key('>')).is_some());
+}
+
+#[test]
+fn hint_has_no_guide_prefix_when_guide_off() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    app.run_guide_command("off");
+    app.message = None;
+    assert!(
+        !status_line(&app).contains("> next stop"),
+        "{}",
+        status_line(&app)
+    );
+}

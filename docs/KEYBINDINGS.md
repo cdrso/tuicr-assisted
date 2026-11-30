@@ -21,7 +21,8 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `{` / `}` | Jump to previous / next file |
 | `<leader>p` | Open the file picker (see below) |
 | `[` / `]` | Jump to previous / next hunk |
-| `<` / `>` | Previous / next review-guide tour stop; bound only while a guide is loaded, see [GUIDE.md](GUIDE.md) |
+| `<` / `>` | Previous / next review-guide tour stop; bound only while a guide is loaded and shown (not after `:guide off`), see [GUIDE.md](GUIDE.md) |
+| `a` | Approve the current guide chunk (marks all its hunks reviewed; again to unapprove); same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
 | `m` / `M` | Jump to next / previous comment |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |
@@ -301,7 +302,7 @@ In command mode,
 | `:guide` | Show the review guide status (current chunk and stop, approved chunk count, unanchored items, or error); see [GUIDE.md](GUIDE.md) |
 | `:guide load <path>` | Load the review guide at `<path>`; a successful load replaces the current guide, a failed load keeps it |
 | `:guide reload` | Re-read the guide file now; a failed reload keeps the previous guide |
-| `:guide off` / `:guide on` | Hide / show every guide decoration; the plain diff is never affected |
+| `:guide off` / `:guide on` | Hide / show every guide decoration and the guide keys (`>` `<` `a`); the plain diff is never affected |
 | `:focus` (`:f`) | Toggle single-file view |
 | `:stage` | Stage reviewed files (unstaged diffs only) |
 | `:vim` (`:set vim!`) / `:novim` (`:set novim`) / `:set vim` | Toggle / disable / enable vim modal editing in the comment box (overrides `comment_vim`) |

@@ -7,6 +7,7 @@ use crate::app::InputMode;
 pub enum GuideAction {
     NextStop,
     PrevStop,
+    Approve,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

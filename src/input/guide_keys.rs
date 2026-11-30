@@ -10,9 +10,15 @@ use ratatui::text::{Line, Span};
 use crate::app::{App, FocusedPanel, InputMode};
 use crate::input::{Action, GuideAction};
 
-/// `None` unless a guide is loaded and normal mode owns the key (no text prompt open).
+/// D26: the guide keys and the hint prefix exist only while a guide is loaded and its decorations are on
+/// (`:guide off` gives plain tuicr back).
+pub fn guide_keys_active(app: &App) -> bool {
+    app.guide_loaded() && app.guide.decorations
+}
+
+/// `None` unless the guide keys are active and normal mode owns the key (no text prompt open).
 pub fn map_guide_normal_key(app: &App, key: KeyEvent) -> Option<Action> {
-    if !app.guide_loaded()
+    if !guide_keys_active(app)
         || app.input_mode != InputMode::Normal
         || app.file_tree_prompt_editing()
         || key
@@ -24,6 +30,7 @@ pub fn map_guide_normal_key(app: &App, key: KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Char('>') => Some(Action::Guide(GuideAction::NextStop)),
         KeyCode::Char('<') => Some(Action::Guide(GuideAction::PrevStop)),
+        KeyCode::Char('a') => Some(Action::Guide(GuideAction::Approve)),
         _ => None,
     }
 }
@@ -36,8 +43,11 @@ pub fn with_guide_hint(app: &App, hints: Cow<'static, str>) -> Cow<'static, str>
         && app.message.is_none()
         && !app.file_tree_prompt_editing()
         && !hints.is_empty();
-    if app.guide_loaded() && diff_pane_normal_hint {
-        Cow::Owned(format!("   > next stop \u{00b7} {}", hints.trim_start()))
+    if guide_keys_active(app) && diff_pane_normal_hint {
+        Cow::Owned(format!(
+            "   > next stop \u{00b7} a approve \u{00b7} {}",
+            hints.trim_start()
+        ))
     } else {
         hints
     }
@@ -53,6 +63,7 @@ pub fn guide_help_lines() -> Vec<Line<'static>> {
         Line::from(""),
         Line::from("  >          Next tour stop (crosses files; no wrap-around)"),
         Line::from("  <          Previous tour stop"),
+        Line::from("  a          Approve the current chunk (again to unapprove)"),
         Line::from(""),
     ]
 }

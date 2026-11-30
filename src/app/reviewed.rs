@@ -390,7 +390,8 @@ impl App {
     /// Land somewhere sensible after marking `file_idx` reviewed hid it: the
     /// next file still visible after it, wrapping to the first, or the overview
     /// when the queue is empty.
-    fn advance_past_hidden_file(&mut self, file_idx: usize) {
+    // guide: visibility widened for guide approve
+    pub(in crate::app) fn advance_past_hidden_file(&mut self, file_idx: usize) {
         let visible = self.filtered_file_indices();
         let target = visible
             .iter()
