@@ -2714,3 +2714,75 @@ fn panel_hint_and_help_popup_advertise_the_help() {
         "{help}"
     );
 }
+
+/// T13 in a guided review: `Enter` on the `┄ ✓ C1 …` chunk header row of an approved hunk opens that hunk, as
+/// `Enter` on its `✓ @@` row does. The chunk row is the first row of the stop, so it is where readers press it.
+#[test]
+fn enter_on_chunk_header_row_opens_the_approved_hunk_below_it() {
+    let (mut app, _) = app_with(vec![two_far_hunks()]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide.json");
+    write(
+        &path,
+        &guide_json(&[
+            r#"{"id":"C1","title":"T C1","ranges":[{"file":"src/long.rs","side":"new","start":31,"end":31}]}"#.to_string(),
+            r#"{"id":"C2","title":"T C2","ranges":[{"file":"src/long.rs","side":"new","start":100,"end":101}]}"#.to_string(),
+        ]),
+    );
+    app.load_guide(path);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk();
+    assert!(
+        app.should_collapse_hunk(0, 0),
+        "approving collapses the hunk"
+    );
+    let header_row = app
+        .line_annotations
+        .iter()
+        .position(|a| {
+            matches!(
+                a,
+                AnnotatedLine::GuideChunkHeader {
+                    file_idx: 0,
+                    hunk_idx: 0,
+                    ..
+                }
+            )
+        })
+        .expect("chunk header row above the approved hunk");
+    app.diff_state.cursor_line = header_row;
+    assert!(
+        app.guide_toggle_open_from_chunk_header(),
+        "Enter on the chunk row is handled"
+    );
+    assert!(!app.should_collapse_hunk(0, 0), "the hunk is open");
+    assert!(app.is_hunk_reviewed(0, 0), "and still reviewed");
+    assert_eq!(message(&app), "Hunk expanded (still reviewed)");
+    let row = app
+        .line_annotations
+        .iter()
+        .position(|a| {
+            matches!(
+                a,
+                AnnotatedLine::GuideChunkHeader {
+                    file_idx: 0,
+                    hunk_idx: 0,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    app.diff_state.cursor_line = row;
+    assert!(app.guide_toggle_open_from_chunk_header());
+    assert!(app.should_collapse_hunk(0, 0), "Enter again closes it");
+}
+
+/// Off a chunk header row, the guide hook declines and leaves the cursor alone.
+#[test]
+fn guide_toggle_open_declines_off_chunk_header_rows() {
+    let (mut app, _) = app_with(vec![two_far_hunks()]);
+    let _dir = load_two(&mut app);
+    app.diff_state.cursor_line = 0;
+    assert!(!app.guide_toggle_open_from_chunk_header());
+    assert_eq!(app.diff_state.cursor_line, 0);
+}

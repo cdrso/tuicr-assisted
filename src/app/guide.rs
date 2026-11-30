@@ -1150,6 +1150,27 @@ impl App {
             .map_or("\u{2014}".to_string(), |c| c.id.clone())
     }
 
+    /// `Enter` on a `┄ C1 …` chunk header row of a reviewed hunk opens or closes that hunk, like `Enter` on its
+    /// `✓ @@` row. Returns false (cursor untouched) off such a row.
+    pub fn guide_toggle_open_from_chunk_header(&mut self) -> bool {
+        let Some(&AnnotatedLine::GuideChunkHeader {
+            file_idx, hunk_idx, ..
+        }) = self.line_annotations.get(self.diff_state.cursor_line)
+        else {
+            return false;
+        };
+        let Some(header_line) = self.hunk_header_line(file_idx, hunk_idx) else {
+            return false;
+        };
+        let back = self.diff_state.cursor_line;
+        self.diff_state.cursor_line = header_line;
+        if !self.toggle_reviewed_hunk_open() {
+            self.diff_state.cursor_line = back;
+            return false;
+        }
+        true
+    }
+
     /// `a`: approve the current chunk, or unapprove it when it is already fully approved (docs/GUIDE.md).
     /// Marks hunks by idempotent insert of their review key, never through the `R` toggle. The cursor stays.
     pub fn guide_approve_current_chunk(&mut self) {
