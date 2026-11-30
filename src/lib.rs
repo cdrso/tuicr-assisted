@@ -6,6 +6,7 @@ pub mod editor;
 pub mod error;
 pub mod forge;
 pub mod generated;
+pub mod guide; // guide:
 pub mod handler;
 pub mod hash;
 pub mod input;
