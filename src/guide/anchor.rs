@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::guide::model::{Guide, Side};
+use crate::guide::model::{FindingStatus, Guide, Side};
 use crate::model::diff_types::{DiffFile, DiffHunk, DiffLine, LineOrigin};
 
 /// One place a chunk takes the reviewer. `hunk_idx: None` is a whole-file stop
@@ -37,6 +37,8 @@ pub enum UnanchoredReason {
     FileNotInDiff,
     LinesNotInDiff,
     TextChanged,
+    /// An open finding with no `line`.
+    NoLine,
 }
 
 impl fmt::Display for UnanchoredReason {
@@ -45,6 +47,7 @@ impl fmt::Display for UnanchoredReason {
             Self::FileNotInDiff => "file not in diff",
             Self::LinesNotInDiff => "lines not in diff",
             Self::TextChanged => "text changed (stale)",
+            Self::NoLine => "no line",
         })
     }
 }
@@ -211,15 +214,16 @@ pub fn anchor(guide: &Guide, files: &[DiffFile]) -> Anchored {
     }
 
     for (fi, f) in guide.findings.iter().enumerate() {
-        let result = match by_path.get(Path::new(&f.file)) {
-            None => Err(Fail::FileNotInDiff),
-            Some(file) => file
+        let result = match (f.line, by_path.get(Path::new(&f.file))) {
+            (_, None) => Err(Fail::FileNotInDiff),
+            (None, Some(_)) => Err(Fail::NoLine),
+            (Some(line), Some(file)) => file
                 .hunks
                 .iter()
-                .position(|h| hunk_intersects(h, f.side, f.line, f.line))
+                .position(|h| hunk_intersects(h, f.side, line, line))
                 .ok_or(Fail::LinesNotInDiff)
                 .and_then(|hunk_idx| {
-                    check_anchor_text(file, f.side, f.line, f.anchor_text.as_deref())?;
+                    check_anchor_text(file, f.side, line, f.anchor_text.as_deref())?;
                     Ok((file.display_path().clone(), hunk_idx))
                 }),
         };
@@ -229,8 +233,10 @@ pub fn anchor(guide: &Guide, files: &[DiffFile]) -> Anchored {
                 path,
                 hunk_idx,
             }),
+            // A resolved finding that no longer anchors is history (its code was removed by the fix), not a problem.
+            Err(_) if f.status == FindingStatus::Resolved => {}
             Err(reason) => out.unanchored.push(Unanchored {
-                what: format!("{} {}", f.id, span(&f.file, Some(f.line), f.end_line)),
+                what: format!("{} {}", f.id, span(&f.file, f.line, f.end_line)),
                 reason,
             }),
         }

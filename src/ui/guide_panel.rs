@@ -97,13 +97,29 @@ pub fn render_guide_panel(frame: &mut Frame, app: &mut App, area: Rect) {
                 && let Some(rest) = text.strip_prefix("  ")
                 && let Some(glyph) = rest.chars().next()
             {
+                // A resolved finding is history, drawn like `checked`.
+                let level = if f.status == crate::guide::model::FindingStatus::Resolved {
+                    crate::guide::model::FindingLevel::Checked
+                } else {
+                    f.level
+                };
                 return Line::from(vec![
                     Span::raw("  "),
-                    Span::styled(
-                        glyph.to_string(),
-                        styles::guide_finding_style(theme, f.level),
-                    ),
+                    Span::styled(glyph.to_string(), styles::guide_finding_style(theme, level)),
                     Span::raw(rest[glyph.len_utf8()..].to_string()),
+                ]);
+            }
+            // `changed` / `new` after the id of a tour row: a dim word, so the marker is not colour alone.
+            if let Some(PanelTarget::Chunk(pos)) = row.target
+                && let Some(word) = app.guide_chunk_marker(pos)
+                && let Some(at) = text.find(&format!("  {word}"))
+            {
+                let start = at + 2;
+                let end = start + word.len();
+                return Line::from(vec![
+                    Span::raw(text[..start].to_string()),
+                    Span::styled(word.to_string(), dim),
+                    Span::raw(text[end..].to_string()),
                 ]);
             }
             let is_heading = row.target.is_none()

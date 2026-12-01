@@ -21,9 +21,9 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `{` / `}` | Jump to previous / next file |
 | `<leader>p` | Open the file picker (see below) |
 | `[` / `]` | Jump to previous / next hunk |
-| `<` / `>` | Previous / next assisted-review tour stop; bound only while an assisted-review file is loaded and shown (not after `:assisted off`), see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `<` / `>` | Previous / next assisted-review tour stop (`>` with no tour position yet, a fresh start or after `:assisted load`, goes to the first stop you have not reviewed); bound only while an assisted-review file is loaded and shown (not after `:assisted off`), see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `<leader>o` | Open / close the Overview panel (only while an assisted-review file is loaded and shown); keys inside: `j`/`k` move, `Enter` go/expand, `>` continue the tour, `Ctrl-d`/`Ctrl-u` scroll, `Esc`/`q` close; see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
-| `f` / `F` | Next / previous assisted-review finding in the diff (`last finding` / `first finding` at the ends); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `f` / `F` | Next / previous open assisted-review finding in the diff (resolved ones are skipped; `last finding` / `first finding` at the ends); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `p` | Copy the assisted-review finding at the cursor (on its rows or its line) into a pre-filled comment of your own; `no finding here` elsewhere; same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `?` in the Overview panel | Expand / collapse the "How does this work?" section, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `a` | Approve the current chunk (marks all its hunks reviewed and moves to the next unapproved chunk; again to unapprove); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |

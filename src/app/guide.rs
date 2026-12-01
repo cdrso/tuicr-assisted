@@ -151,7 +151,7 @@ impl App {
         hunk_idx: usize,
         width: usize,
     ) -> Vec<GuideHeaderRow> {
-        use crate::guide::model::{FindingLevel, Level};
+        use crate::guide::model::{Delta, FindingLevel, Level};
         use unicode_width::UnicodeWidthStr;
         if !self.guide.decorations {
             return Vec::new();
@@ -211,20 +211,34 @@ impl App {
             id_of(primary)
         );
         let stop = format!(" \u{b7} {}/{}{also}", stop_pos + 1, chunk.stops.len());
-        // Truncate the title first; when even that is not enough, shed the risk wording (never counts or stop index).
-        let tails = [
+        // Round 2 and later: what the fix did to this chunk. The producer wrote it; tuicr only shows it.
+        let round = self.guide_round();
+        let sfx = match guide_chunk.and_then(|c| c.delta) {
+            Some(Delta::Changed) if round >= 2 => {
+                format!(" \u{b7} changed since round {}", round - 1)
+            }
+            Some(Delta::New) if round >= 2 => format!(" \u{b7} new in round {round}"),
+            _ => String::new(),
+        };
+        // Truncate the title first; when even that is not enough, shed the round suffix, then the risk wording
+        // (never counts or stop index).
+        let mut tails = Vec::new();
+        if !sfx.is_empty() {
+            tails.push(format!(" \u{b7} risk {letter}{source}{counts}{stop}{sfx}"));
+        }
+        tails.extend([
             format!(" \u{b7} risk {letter}{source}{counts}{stop}"),
             format!(" \u{b7} risk {letter}{counts}{stop}"),
             format!("{counts}{stop}"),
             format!("{counts} \u{b7} {}/{}", stop_pos + 1, chunk.stops.len()),
             format!(" \u{b7} {}/{}", stop_pos + 1, chunk.stops.len()),
-        ];
+        ]);
         let title = guide_chunk.map_or("Not in any chunk", |c| c.title.as_str());
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         let tail = tails
             .iter()
             .find(|t| head.width() + t.width() + 2 <= avail)
-            .unwrap_or(&tails[4]);
+            .unwrap_or(&tails[tails.len() - 1]);
         let fixed = head.width() + tail.width();
         let line = if fixed + title.width() <= avail {
             format!("{head}{title}{tail}")
@@ -297,7 +311,7 @@ impl App {
                     Side::New => LineSide::New,
                     Side::Old => LineSide::Old,
                 };
-                Some((pos, f.line, side))
+                Some((pos, f.line?, side))
             })
             .collect()
     }
@@ -385,7 +399,7 @@ impl App {
         finding_pos: usize,
         width: usize,
     ) -> Vec<GuideFindingRow> {
-        use crate::guide::model::{FindingLevel, Source};
+        use crate::guide::model::{FindingLevel, FindingStatus, Source};
         if !self.guide_findings_shown() {
             return Vec::new();
         }
@@ -406,18 +420,32 @@ impl App {
         let title = squash(&finding.title);
         let category = format!("{:?}", finding.category).to_lowercase();
         let glyph = finding_symbol(finding.level);
-        let head = match finding.level {
-            FindingLevel::Attention => {
-                format!("{glyph} {label} flagged \u{b7} {category} \u{b7} {title}")
+        // A resolved finding is history: drawn like `checked`, whatever level it had (docs/ASSISTED-REVIEW.md).
+        let resolved = finding.status == FindingStatus::Resolved;
+        let level = if resolved {
+            FindingLevel::Checked
+        } else {
+            finding.level
+        };
+        let head = if resolved {
+            format!(
+                "\u{2713} resolved since round {} \u{b7} {title}",
+                self.guide_resolved_since()
+            )
+        } else {
+            match finding.level {
+                FindingLevel::Attention => {
+                    format!("{glyph} {label} flagged \u{b7} {category} \u{b7} {title}")
+                }
+                FindingLevel::Review => {
+                    format!("{glyph} {label}: worth a look \u{b7} {category} \u{b7} {title}")
+                }
+                FindingLevel::Checked => format!("{glyph} {label} checked \u{b7} {title}"),
             }
-            FindingLevel::Review => {
-                format!("{glyph} {label}: worth a look \u{b7} {category} \u{b7} {title}")
-            }
-            FindingLevel::Checked => format!("{glyph} {label} checked \u{b7} {title}"),
         };
         let mut rows = vec![GuideFindingRow {
             text: fit_cells(&head, avail, true),
-            level: finding.level,
+            level,
             is_title: true,
         }];
         let detail = if finding.failure_scenario.trim().is_empty() {
@@ -432,7 +460,7 @@ impl App {
                     .into_iter()
                     .map(|text| GuideFindingRow {
                         text,
-                        level: finding.level,
+                        level,
                         is_title: false,
                     }),
             );
@@ -444,6 +472,40 @@ impl App {
     pub(crate) fn guide_header_row_count(&self, file_idx: usize, hunk_idx: usize) -> usize {
         self.guide_header_rows(file_idx, hunk_idx, self.diff_state.viewport_width)
             .len()
+    }
+
+    /// The `round` of the loaded file (absent means 1). tuicr only reads it; the producer decides the rounds.
+    pub(crate) fn guide_round(&self) -> u32 {
+        self.guide
+            .loaded
+            .as_ref()
+            .and_then(|l| l.guide.round)
+            .unwrap_or(1)
+    }
+
+    /// `changed` / `new` for the chunk at `chunk_pos` in `anchored.chunks`, in round 2 and later.
+    pub(crate) fn guide_chunk_marker(&self, chunk_pos: usize) -> Option<&'static str> {
+        use crate::guide::model::Delta;
+        let loaded = self.guide.loaded.as_ref()?;
+        if self.guide_round() < 2 {
+            return None;
+        }
+        let gc = loaded
+            .anchored
+            .chunks
+            .get(chunk_pos)?
+            .chunk_idx
+            .and_then(|i| loaded.guide.chunks.get(i))?;
+        match gc.delta? {
+            Delta::Changed => Some("changed"),
+            Delta::New => Some("new"),
+            Delta::Unchanged => None,
+        }
+    }
+
+    /// The round a resolved finding was open in: the one before the file's own (never below 1).
+    fn guide_resolved_since(&self) -> u32 {
+        self.guide_round().saturating_sub(1).max(1)
     }
 
     pub fn guide_loaded(&self) -> bool {
@@ -677,10 +739,13 @@ impl App {
         }
     }
 
-    /// `AI review running · started HH:MM` for the Overview (UTC, like the title's time).
+    /// `AI review running · started HH:MM` for the Overview, in the system time zone like the title's time.
     fn guide_pending_row(&self) -> String {
         match self.guide_started_at() {
-            Some(start) => format!("AI review running \u{b7} started {}", start.format("%H:%M")),
+            Some(start) => format!(
+                "AI review running \u{b7} started {}",
+                start.with_timezone(&chrono::Local).format("%H:%M")
+            ),
             None => "AI review running".to_string(),
         }
     }
@@ -931,7 +996,7 @@ impl App {
                 loaded.anchored.findings.iter().position(|af| {
                     af.path == *file.display_path()
                         && loaded.guide.findings.get(af.finding_idx).is_some_and(|f| {
-                            f.line == line
+                            f.line == Some(line)
                                 && match f.side {
                                     Side::New => side == LineSide::New,
                                     Side::Old => side == LineSide::Old,
@@ -966,7 +1031,7 @@ impl App {
                 Side::New => LineSide::New,
                 Side::Old => LineSide::Old,
             };
-            Some((text, f.line, side, af.path.clone()))
+            Some((text, f.line?, side, af.path.clone()))
         }) else {
             self.set_warning("no finding here");
             return;
@@ -988,7 +1053,7 @@ impl App {
 
     /// `f` / `F`: the next / previous anchored finding in diff order, landed on like a tour stop.
     fn guide_step_finding(&mut self, forward: bool) {
-        use crate::guide::model::Side;
+        use crate::guide::model::{FindingStatus, Side};
         let Some(loaded) = &self.guide.loaded else {
             return;
         };
@@ -998,6 +1063,9 @@ impl App {
             let Some(f) = loaded.guide.findings.get(af.finding_idx) else {
                 continue;
             };
+            if f.status == FindingStatus::Resolved {
+                continue;
+            }
             let Some(file_idx) = self
                 .diff_files
                 .iter()
@@ -1013,8 +1081,8 @@ impl App {
                 .get(af.hunk_idx)
                 .and_then(|h| {
                     h.lines.iter().position(|l| match f.side {
-                        Side::New => l.new_lineno == Some(f.line),
-                        Side::Old => l.old_lineno == Some(f.line),
+                        Side::New => l.new_lineno == f.line,
+                        Side::Old => l.old_lineno == f.line,
                     })
                 })
             else {
@@ -1126,8 +1194,8 @@ impl App {
             .lines
             .iter()
             .position(|l| match f.side {
-                Side::New => l.new_lineno == Some(f.line),
-                Side::Old => l.old_lineno == Some(f.line),
+                Side::New => l.new_lineno == f.line,
+                Side::Old => l.old_lineno == f.line,
             })?;
         Some((file_idx as i64, af.hunk_idx as i64, line_idx as i64))
     }
@@ -1148,13 +1216,30 @@ impl App {
             }
             return;
         }
-        let from = self
-            .guide_current_stop(&tour, forward)
-            .or_else(|| self.guide_bookmark(tour.len()));
+        let bookmark = self.guide_bookmark(tour.len());
+        // A cursor on a file header only matches stops through a collapsed file; with no bookmark that says
+        // nothing about where the reviewer is, so it counts as no stop.
+        let on_file_header = matches!(
+            self.line_annotations.get(self.diff_state.cursor_line),
+            Some(AnnotatedLine::FileHeader { .. })
+        );
+        let from = if bookmark.is_none() && on_file_header {
+            None
+        } else {
+            self.guide_current_stop(&tour, forward).or(bookmark)
+        };
         let mut idx: isize = match (from, forward) {
             (Some(i), true) => i as isize + 1,
             (Some(i), false) => i as isize - 1,
-            (None, true) => 0,
+            // No bookmark and no stop under the cursor (a fresh start, or after a load): the first stop the
+            // reviewer has not reviewed, else the first stop.
+            (None, true) => tour
+                .iter()
+                .position(|&(ci, si)| {
+                    let stop = &self.guide.loaded.as_ref().unwrap().anchored.chunks[ci].stops[si];
+                    !self.guide_stop_reviewed(stop)
+                })
+                .unwrap_or(0) as isize,
             (None, false) => -1,
         };
         let step: isize = if forward { 1 } else { -1 };
@@ -1785,7 +1870,8 @@ fn finding_symbol(level: crate::guide::model::FindingLevel) -> char {
 fn finding_counts<'a>(levels: impl Iterator<Item = &'a crate::guide::model::Finding>) -> String {
     use crate::guide::model::FindingLevel;
     let (mut a, mut r, mut c) = (0, 0, 0);
-    for f in levels {
+    // Resolved findings are history: they count in no level.
+    for f in levels.filter(|f| f.status != crate::guide::model::FindingStatus::Resolved) {
         match f.level {
             FindingLevel::Attention => a += 1,
             FindingLevel::Review => r += 1,
@@ -2022,8 +2108,8 @@ impl App {
             };
             fi == file_idx
                 && match finding.side {
-                    Side::New => new == Some(finding.line),
-                    Side::Old => old == Some(finding.line),
+                    Side::New => new == finding.line,
+                    Side::Old => old == finding.line,
                 }
         });
         if let Some(row) = row {
@@ -2038,23 +2124,36 @@ impl App {
             return (String::new(), String::new());
         };
         let producer = loaded.guide.producer.as_ref();
-        let model = producer
-            .and_then(|p| p.model.as_deref())
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or("unknown model");
-        let mut left = format!(" Overview \u{b7} AI review by {model}");
-        // HH:MM of `created_at` (ISO 8601: the text after the `T`).
-        if let Some(hhmm) = producer
-            .and_then(|p| p.created_at.as_deref())
-            .and_then(|t| t.split_once('T'))
-            .map(|(_, time)| time.chars().take(5).collect::<String>())
-            .filter(|t| t.len() == 5 && t.as_bytes()[2] == b':')
-        {
-            left.push_str(&format!(" \u{b7} {hhmm}"));
-        }
-        if let Some(d) = producer.and_then(|p| p.duration_s) {
-            left.push_str(&format!(" \u{b7} {}s", d.round() as i64));
-        }
+        let mut left = if self.guide_pending() {
+            // The pending file names no model yet.
+            " Overview \u{b7} AI review running".to_string()
+        } else {
+            let model = producer
+                .and_then(|p| p.model.as_deref())
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or("unknown model");
+            let mut left = format!(" Overview \u{b7} AI review by {model}");
+            if let Some(created) = producer.and_then(|p| p.created_at.as_deref()) {
+                // HH:MM of `created_at` in the system time zone; text that is not a timestamp with an offset
+                // falls back to the clock time written in it (the text after the `T`).
+                let hhmm = chrono::DateTime::parse_from_rfc3339(created)
+                    .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                    .ok()
+                    .or_else(|| {
+                        created
+                            .split_once('T')
+                            .map(|(_, time)| time.chars().take(5).collect::<String>())
+                            .filter(|t| t.len() == 5 && t.as_bytes()[2] == b':')
+                    });
+                if let Some(hhmm) = hhmm {
+                    left.push_str(&format!(" \u{b7} {hhmm}"));
+                }
+            }
+            if let Some(d) = producer.and_then(|p| p.duration_s) {
+                left.push_str(&format!(" \u{b7} {}s", d.round() as i64));
+            }
+            left
+        };
         left.push_str(" \u{b7} model opinions, not verdicts ");
         let (approved, total) = self.guide_approved_counts();
         let right = format!(" {approved}/{total} approved ");
@@ -2069,7 +2168,7 @@ impl App {
 
     /// The panel body, top to bottom (docs/ASSISTED-REVIEW.md). Pure; every row fits `width` cells.
     pub fn guide_panel_rows(&self, width: usize) -> Vec<PanelRow> {
-        use crate::guide::model::{CheckResult, Level};
+        use crate::guide::model::{CheckResult, FindingStatus, Level};
         use unicode_width::UnicodeWidthStr;
         let Some(loaded) = &self.guide.loaded else {
             return Vec::new();
@@ -2089,6 +2188,23 @@ impl App {
                 rows.push(PanelRow { text, target: None });
             }
         };
+        // Round 2 and later: what the fix did, counted from the chunks' `delta` (docs/ASSISTED-REVIEW.md).
+        let round = self.guide_round();
+        if round >= 2 {
+            use crate::guide::model::Delta;
+            let count = |d: Delta| g.chunks.iter().filter(|c| c.delta == Some(d)).count();
+            let mut parts = vec![format!("round {round}")];
+            for (n, word) in [
+                (count(Delta::Changed), "changed"),
+                (count(Delta::New), "new"),
+                (count(Delta::Unchanged), "unchanged"),
+            ] {
+                if n > 0 {
+                    parts.push(format!("{n} {word}"));
+                }
+            }
+            plain(&mut rows, parts.join(" \u{b7} "));
+        }
         // "How does this work?": the first section, collapsed to one row by default.
         let help_open = self.guide.panel_expanded.contains(&PanelSection::Help);
         rows.push(PanelRow {
@@ -2179,6 +2295,8 @@ impl App {
             }
             struct TourRow {
                 id: String,
+                /// `changed` / `new` in round 2 and later, else empty.
+                marker: &'static str,
                 title: String,
                 risk: String,
                 hunks: String,
@@ -2207,8 +2325,10 @@ impl App {
                 } else {
                     ""
                 };
+                let marker = self.guide_chunk_marker(pos).unwrap_or("");
                 tour.push(TourRow {
                     id: self.guide_chunk_id(pos),
+                    marker,
                     title: gc
                         .map_or("Not in any chunk", |c| c.title.as_str())
                         .split_whitespace()
@@ -2220,6 +2340,7 @@ impl App {
                 });
             }
             let id_w = tour.iter().map(|t| t.id.width()).max().unwrap_or(1).max(2);
+            let mark_w = tour.iter().map(|t| t.marker.len()).max().unwrap_or(0);
             let find_w = tour
                 .iter()
                 .map(|t| t.findings.width())
@@ -2245,7 +2366,11 @@ impl App {
             for (pos, t) in tour.iter().enumerate() {
                 rows.push(PanelRow {
                     text: compose(
-                        format!("  {:<id_w$}  {}", t.id, t.title),
+                        if mark_w == 0 {
+                            format!("  {:<id_w$}  {}", t.id, t.title)
+                        } else {
+                            format!("  {:<id_w$}  {:<mark_w$}  {}", t.id, t.marker, t.title)
+                        },
                         &t.risk,
                         &t.hunks,
                         &t.findings,
@@ -2280,19 +2405,28 @@ impl App {
             );
             if open(PanelSection::Findings) {
                 for (fi, f) in g.findings.iter().enumerate() {
+                    let anchored = loaded.anchored.findings.iter().any(|a| a.finding_idx == fi);
+                    let line = if f.status == FindingStatus::Resolved {
+                        // History: the location only while the finding still anchors.
+                        let loc = match f.line {
+                            Some(l) if anchored => format!(" {}:{l}", f.file),
+                            _ => String::new(),
+                        };
+                        format!(
+                            "  \u{2713} resolved since round {} \u{b7} {} ({}{loc})",
+                            self.guide_resolved_since(),
+                            f.title,
+                            f.id
+                        )
+                    } else {
+                        let loc = match f.line {
+                            Some(l) => format!("{}:{l}", f.file),
+                            None => f.file.clone(),
+                        };
+                        format!("  {} {} {loc} {}", finding_symbol(f.level), f.id, f.title)
+                    };
                     rows.push(PanelRow {
-                        text: fit_cells(
-                            &format!(
-                                "  {} {} {}:{} {}",
-                                finding_symbol(f.level),
-                                f.id,
-                                f.file,
-                                f.line,
-                                f.title
-                            ),
-                            w,
-                            true,
-                        ),
+                        text: fit_cells(&line, w, true),
                         target: Some(PanelTarget::Finding(fi)),
                     });
                     let detail = if f.failure_scenario.trim().is_empty() {

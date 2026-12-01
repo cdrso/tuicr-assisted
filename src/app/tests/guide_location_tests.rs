@@ -579,6 +579,11 @@ fn pending_age_falls_back_to_the_file_modification_time() {
 fn pending_overview_shows_the_file_and_a_started_row() {
     let (mut app, _) = app_at(Path::new("/tmp"), two_files());
     let _dir = load_text(&mut app, &pending_json(Some("2026-01-02T13:40:12Z")));
+    // The system time zone, not UTC.
+    let local = chrono::DateTime::parse_from_rfc3339("2026-01-02T13:40:12Z")
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%H:%M");
     let rows: Vec<String> = app
         .guide_panel_rows(80)
         .into_iter()
@@ -586,7 +591,7 @@ fn pending_overview_shows_the_file_and_a_started_row() {
         .collect();
     assert!(
         rows.iter()
-            .any(|r| r.as_str() == "AI review running \u{b7} started 13:40"),
+            .any(|r| *r == format!("AI review running \u{b7} started {local}")),
         "{rows:?}"
     );
     assert!(

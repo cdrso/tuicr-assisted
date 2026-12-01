@@ -198,7 +198,9 @@ pub struct Finding {
     pub file: String,
     #[serde(default)]
     pub side: Side,
-    pub line: u32,
+    /// Absent on a resolved finding whose code is gone (history) and on an open one that points at no line.
+    #[serde(default)]
+    pub line: Option<u32>,
     #[serde(default)]
     pub end_line: Option<u32>,
     #[serde(default)]
@@ -372,11 +374,13 @@ pub fn parse_guide(json: &str) -> Result<ParsedGuide, GuideError> {
     }
 
     for (i, f) in guide.findings.iter_mut().enumerate() {
-        f.end_line.get_or_insert(f.line);
-        if let Some(end) = f.end_line
-            && f.line > end
-        {
-            return err(format!("findings[{i}]: line {} > end_line {end}", f.line));
+        if let Some(line) = f.line {
+            let end = *f.end_line.get_or_insert(line);
+            if line > end {
+                return err(format!("findings[{i}]: line {line} > end_line {end}"));
+            }
+        } else {
+            f.end_line = None;
         }
         clamp_text(&mut f.title, &format!("findings[{i}].title"), &mut warnings);
         clamp_text(&mut f.body, &format!("findings[{i}].body"), &mut warnings);
@@ -663,5 +667,25 @@ mod tests {
         assert_eq!(f.level, FindingLevel::Attention);
         assert_eq!(f.category, Category::Bug);
         assert_eq!(f.chunk.as_deref(), Some("C1"));
+    }
+
+    #[test]
+    fn finding_without_line_parses() {
+        let p = ok(r#"{"assisted_version":1,"chunks":[],"findings":[
+            {"id":"F1","level":"review","title":"t","file":"a.rs","status":"resolved"},
+            {"id":"F2","level":"review","title":"t","file":"a.rs"}]}"#);
+        assert_eq!(p.guide.findings[0].end_line, None);
+        assert_eq!(p.guide.findings[0].status, FindingStatus::Resolved);
+        assert_eq!(p.guide.findings[1].status, FindingStatus::Open);
+        assert_eq!(p.guide.findings[0].line, None);
+        assert_eq!(p.guide.findings[1].line, None);
+    }
+
+    #[test]
+    fn finding_line_still_defaults_end_line() {
+        let p = ok(r#"{"assisted_version":1,"chunks":[],"findings":[
+            {"id":"F1","level":"review","title":"t","file":"a.rs","line":4}]}"#);
+        assert_eq!(p.guide.findings[0].line, Some(4));
+        assert_eq!(p.guide.findings[0].end_line, Some(4));
     }
 }

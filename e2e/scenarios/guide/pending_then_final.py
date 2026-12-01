@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # A producer writes a file with "status": "pending" first: the header says the AI review is running (with its age), the
-# Overview shows the author's notes and a "started HH:MM" row. When the final file replaces it, tuicr says the AI
-# review finished.
+# Overview shows the author's notes and a "started HH:MM" row (local time). When the final file replaces it, tuicr
+# says the AI review finished.
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -42,7 +42,9 @@ def main(s: Scenario) -> None:
     tui = s.start("-w", cwd=repo)
     tui.wait_for("assisted · AI review running \\(3 min\\)")
     tui.wait_for("Tweak the readme")  # what the file has: the author's task
-    tui.expect(f"AI review running · started {started.strftime('%H:%M')}")
+    # Times are shown in the system time zone, not UTC.
+    tui.expect(f"AI review running · started {started.astimezone().strftime('%H:%M')}")
+    tui.expect("Overview · AI review running · model opinions, not verdicts")  # the pending file names no model
     replace(path, {"assisted_version": 1, "producer": {"name": "test"}, "task": "Tweak the readme", "chunks": [README]})
     tui.wait_for("AI review finished · 1 chunk", 15)
     tui.wait_gone("AI review running")

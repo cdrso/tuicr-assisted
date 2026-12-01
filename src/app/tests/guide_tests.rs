@@ -1749,9 +1749,13 @@ fn implicit_chunk_row_shows_question_mark() {
 fn header_says_model_opinions_not_verdicts() {
     let (app, _dir) = rich_app();
     let (left, right) = app.guide_panel_title(120);
+    // The time is `created_at` in the system time zone (see `overview_title_time_is_local`).
     assert_eq!(
         left,
-        " Overview \u{b7} AI review by claude-sonnet-5-5 \u{b7} 13:40 \u{b7} 74s \u{b7} model opinions, not verdicts "
+        format!(
+            " Overview \u{b7} AI review by claude-sonnet-5-5 \u{b7} {} \u{b7} 74s \u{b7} model opinions, not verdicts ",
+            local_hhmm("2026-01-02T13:40:12Z")
+        )
     );
     assert_eq!(right, " 0/2 approved ");
     let mut bare = three_file_app();
@@ -3182,4 +3186,364 @@ fn chunk_toggle_keeps_the_cursor_on_its_rationale_row() {
         app.line_annotations[app.diff_state.cursor_line],
         AnnotatedLine::GuideChunkHeader { row: 1, .. }
     ));
+}
+
+// ---- T18b: re-review rounds ----
+
+/// C1 (src/a.rs) unchanged, C2 (src/b.rs) changed, C3 (src/c.rs) new, in round `round`.
+fn round_guide(round: u32) -> serde_json::Value {
+    serde_json::json!({
+        "assisted_version": 1,
+        "round": round,
+        "chunks": [
+            {"id": "C1", "title": "Alpha", "delta": "unchanged",
+             "ranges": [range("src/a.rs", "let x = 1;")]},
+            {"id": "C2", "title": "Bravo", "delta": "changed",
+             "ranges": [range("src/b.rs", "let y = 1;")]},
+            {"id": "C3", "title": "Charlie", "delta": "new",
+             "ranges": [range("src/c.rs", "let z = 1;")]}
+        ]
+    })
+}
+
+fn round_app(guide: serde_json::Value) -> (App, tempfile::TempDir) {
+    let mut app = three_file_app();
+    let dir = load_value(&mut app, guide);
+    (app, dir)
+}
+
+fn resolved(id: &str, file: &str, line: Option<u32>, title: &str) -> serde_json::Value {
+    let mut f = serde_json::json!({
+        "id": id, "level": "review", "title": title, "file": file, "status": "resolved",
+        "body": "Detail text"
+    });
+    if let Some(l) = line {
+        f["line"] = l.into();
+    }
+    f
+}
+
+#[test]
+fn round_two_header_line_counts_deltas() {
+    let (app, _d) = round_app(round_guide(2));
+    let rows = row_texts(&app, 100);
+    assert_eq!(
+        rows[0], "round 2 \u{b7} 1 changed \u{b7} 1 new \u{b7} 1 unchanged",
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn round_header_line_omits_zero_parts() {
+    let mut g = round_guide(3);
+    g["chunks"].as_array_mut().unwrap().pop();
+    let (app, _d) = round_app(g);
+    assert_eq!(
+        row_texts(&app, 100)[0],
+        "round 3 \u{b7} 1 changed \u{b7} 1 unchanged"
+    );
+}
+
+#[test]
+fn round_one_shows_no_round_text() {
+    let mut texts_seen: Vec<String> = Vec::new();
+    for g in [round_guide(1), {
+        let mut g = round_guide(1);
+        g.as_object_mut().unwrap().remove("round");
+        g
+    }] {
+        let (mut app, _d) = round_app(g);
+        app.guide.panel_expanded = vec![PanelSection::Findings];
+        texts_seen.extend(row_texts(&app, 100));
+        for (fi, hi) in [(0, 0), (1, 0), (2, 0)] {
+            texts_seen.extend(texts(&app.guide_header_rows(fi, hi, 120)));
+        }
+    }
+    for t in &texts_seen {
+        assert!(
+            !t.contains("round") && !t.contains("changed") && !t.contains("resolved"),
+            "{t:?}"
+        );
+    }
+    // Tour rows are laid out as before: id, two spaces, title.
+    assert!(
+        texts_seen
+            .iter()
+            .any(|t| t == "  C2  Bravo" || t.starts_with("  C2  Bravo ")),
+        "{texts_seen:#?}"
+    );
+}
+
+#[test]
+fn tour_rows_carry_a_marker_after_the_id() {
+    let (app, _d) = round_app(round_guide(2));
+    let rows = row_texts(&app, 100);
+    let at = |t: &str| rows[pos_of(&rows, t)].clone();
+    let c2 = at("Bravo");
+    assert!(
+        c2.find("C2").unwrap() < c2.find("changed").unwrap()
+            && c2.find("changed").unwrap() < c2.find("Bravo").unwrap(),
+        "{c2:?}"
+    );
+    let c3 = at("Charlie");
+    assert!(
+        c3.find("C3").unwrap() < c3.find("new").unwrap()
+            && c3.find("new").unwrap() < c3.find("Charlie").unwrap(),
+        "{c3:?}"
+    );
+    let c1 = at("Alpha");
+    assert!(!c1.contains("changed") && !c1.contains("new"), "{c1:?}");
+}
+
+#[test]
+fn chunk_header_row_ends_in_the_round_suffix() {
+    let (app, _d) = round_app(round_guide(2));
+    let head = |fi| app.guide_header_rows(fi, 0, 140)[0].text.clone();
+    assert!(
+        head(1).ends_with(" \u{b7} changed since round 1"),
+        "{}",
+        head(1)
+    );
+    assert!(head(2).ends_with(" \u{b7} new in round 2"), "{}", head(2));
+    assert!(!head(0).contains("round"), "{}", head(0));
+    let (app, _d) = round_app(round_guide(3));
+    let head = |fi| app.guide_header_rows(fi, 0, 140)[0].text.clone();
+    assert!(
+        head(1).ends_with(" \u{b7} changed since round 2"),
+        "{}",
+        head(1)
+    );
+    assert!(head(2).ends_with(" \u{b7} new in round 3"), "{}", head(2));
+}
+
+#[test]
+fn chunk_header_row_fits_when_narrow_with_a_suffix() {
+    use unicode_width::UnicodeWidthStr;
+    let (app, _d) = round_app(round_guide(2));
+    for w in [10, 20, 30, 40, 60, 80] {
+        for fi in 0..3 {
+            for r in app.guide_header_rows(fi, 0, w) {
+                assert!(r.text.width() + 2 <= w.max(3), "w={w} {:?}", r.text);
+            }
+        }
+    }
+}
+
+fn resolved_app() -> (App, tempfile::TempDir) {
+    let mut g = round_guide(2);
+    g["findings"] = serde_json::json!([
+        resolved("F1", "src/b.rs", Some(2), "Fixed it"),
+        {"id": "F2", "level": "attention", "title": "Still wrong", "file": "src/b.rs",
+         "line": 2, "chunk": "C2"}
+    ]);
+    let (mut app, d) = round_app(g);
+    close_panel(&mut app);
+    (app, d)
+}
+
+#[test]
+fn resolved_finding_row_reads_like_checked() {
+    let (app, _d) = resolved_app();
+    let rows = app.guide_finding_rows(0, 100);
+    assert_eq!(
+        rows[0].text,
+        "\u{2713} resolved since round 1 \u{b7} Fixed it"
+    );
+    assert_eq!(rows[0].level, crate::guide::model::FindingLevel::Checked);
+    assert!(rows[0].is_title);
+    assert_eq!(rows[1].text, "  Detail text", "the body row as today");
+    assert_eq!(
+        app.guide_finding_rows(1, 100)[0].level,
+        crate::guide::model::FindingLevel::Attention
+    );
+}
+
+#[test]
+fn resolved_findings_do_not_count() {
+    let (app, _d) = resolved_app();
+    let head = app.guide_header_rows(1, 0, 140)[0].text.clone();
+    assert!(
+        head.contains("\u{25b2}1") && !head.contains("\u{2713}1"),
+        "{head}"
+    );
+    assert!(!head.contains("\u{25b3}"), "{head}");
+    let mut only = round_guide(2);
+    only["findings"] = serde_json::json!([resolved("F1", "src/b.rs", Some(2), "Fixed it")]);
+    let (mut app, _d) = round_app(only);
+    close_panel(&mut app);
+    let head = app.guide_header_rows(1, 0, 140)[0].text.clone();
+    assert!(
+        !head.contains('\u{25b2}') && !head.contains('\u{25b3}') && !head.contains('\u{2713}'),
+        "{head}"
+    );
+    let rows = row_texts(&app, 120);
+    let c2 = &rows[pos_of(&rows, "Bravo")];
+    assert!(
+        !c2.contains('\u{25b3}') && !c2.contains('\u{2713}'),
+        "{c2:?}"
+    );
+    let list = &rows[pos_of(&rows, "Findings (1)")];
+    assert!(
+        !list.contains('\u{25b3}') && !list.contains('\u{2713}'),
+        "{list:?}"
+    );
+}
+
+#[test]
+fn f_skips_resolved_findings() {
+    let mut only = round_guide(2);
+    only["findings"] = serde_json::json!([resolved("F1", "src/b.rs", Some(2), "Fixed it")]);
+    let (mut app, _d) = round_app(only);
+    close_panel(&mut app);
+    app.handle_guide_action(GuideAction::NextFinding);
+    assert_eq!(message(&app), "no findings in the diff");
+    let (mut app, _d) = resolved_app();
+    app.handle_guide_action(GuideAction::NextFinding);
+    assert_eq!(app.guide_current_chunk(), Some(1));
+    app.handle_guide_action(GuideAction::NextFinding);
+    assert_eq!(message(&app), "last finding", "only F2 is a stop for `f`");
+}
+
+#[test]
+fn overview_findings_list_shows_resolved_ones() {
+    let (mut app, _d) = resolved_app();
+    app.guide.panel_expanded = vec![PanelSection::Findings];
+    let rows = row_texts(&app, 120);
+    let r = &rows[pos_of(&rows, "resolved since round 1 \u{b7} Fixed it")];
+    assert!(r.contains('\u{2713}') && r.contains("src/b.rs:2"), "{r:?}");
+}
+
+#[test]
+fn resolved_finding_without_an_anchor_is_history() {
+    let mut g = round_guide(2);
+    g["findings"] = serde_json::json!([
+        resolved("F1", "src/b.rs", Some(99), "Gone from the diff"),
+        resolved("F2", "src/gone.rs", None, "Code removed")
+    ]);
+    let (mut app, _d) = round_app(g);
+    assert!(app.guide_loaded(), "{:?}", app.guide.error);
+    let loaded = app.guide.loaded.as_ref().unwrap();
+    assert!(
+        loaded.anchored.unanchored.is_empty(),
+        "{:?}",
+        loaded.anchored.unanchored
+    );
+    assert!(loaded.anchored.findings.is_empty());
+    assert!(!app.guide_status_text().unwrap().contains("unanchored"));
+    app.guide.panel_expanded = vec![PanelSection::Findings];
+    let rows = row_texts(&app, 120);
+    assert!(!rows.iter().any(|r| r.contains("Unanchored")), "{rows:#?}");
+    let a = &rows[pos_of(&rows, "Gone from the diff")];
+    assert!(a.contains("resolved since round 1"), "{a:?}");
+    let b = &rows[pos_of(&rows, "Code removed")];
+    assert!(
+        b.contains("resolved since round 1") && !b.contains("src/gone.rs"),
+        "{b:?}"
+    );
+}
+
+#[test]
+fn open_finding_without_a_line_is_unanchored_not_a_load_error() {
+    let mut g = round_guide(2);
+    g["findings"] = serde_json::json!([
+        {"id": "F9", "level": "review", "title": "No line", "file": "src/b.rs"}
+    ]);
+    let (app, _d) = round_app(g);
+    assert!(app.guide_loaded(), "{:?}", app.guide.error);
+    let loaded = app.guide.loaded.as_ref().unwrap();
+    assert_eq!(loaded.anchored.unanchored.len(), 1);
+    assert!(loaded.anchored.unanchored[0].what.starts_with("F9"));
+    assert_eq!(loaded.anchored.unanchored[0].reason.to_string(), "no line");
+    assert!(app.guide_status_text().unwrap().ends_with("1 unanchored"));
+}
+
+#[test]
+fn resolved_row_heights_agree_with_what_is_drawn() {
+    for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+        let (mut app, _d) = finding_app(&[
+            r#"{"id":"F1","level":"review","title":"Fixed it","file":"src/a.rs","line":2,"status":"resolved","body":"Detail text"}"#.to_string(),
+        ]);
+        let drawn = draw_rows(&mut app, mode);
+        assert!(
+            drawn
+                .iter()
+                .any(|r| r.contains("\u{2713} resolved since round 1 \u{b7} Fixed it")),
+            "{mode:?}: {drawn:#?}"
+        );
+        let idxs = finding_row_idxs(&app);
+        assert_eq!(idxs.len(), 2, "{mode:?}");
+        for i in idxs {
+            assert_eq!(crate::ui::row_height::annotation_row_height(&app, i), 1);
+        }
+        let total: usize = app
+            .diff_files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| app.effective_file_height(i, f))
+            .sum();
+        assert_eq!(total, app.line_annotations.len(), "{mode:?}");
+    }
+}
+
+#[test]
+fn next_stop_without_a_bookmark_goes_to_the_first_unreviewed_stop() {
+    let (mut app, _d) = round_app(round_guide(2));
+    close_panel(&mut app);
+    app.guide_next_stop();
+    app.guide_approve_current_chunk(); // C1 approved (its file collapses), on to C2
+    app.guide_approve_current_chunk(); // C2 approved, on to C3
+    assert!(
+        app.is_hunk_reviewed(0, 0) && app.is_hunk_reviewed(1, 0) && !app.is_hunk_reviewed(2, 0)
+    );
+    app.guide.tour_pos = None; // what a (re)load leaves
+    app.move_cursor_to_annotation(0); // a's collapsed file header
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((2, 0)));
+    assert_eq!(app.guide.tour_pos, Some(2));
+}
+
+#[test]
+fn next_stop_without_a_bookmark_goes_to_the_first_stop_when_all_or_none_reviewed() {
+    let (mut app, _d) = round_app(round_guide(2));
+    close_panel(&mut app);
+    app.move_cursor_to_annotation(0);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)), "nothing reviewed");
+    for _ in 0..3 {
+        app.guide_approve_current_chunk(); // each approval moves on to the next open chunk
+    }
+    assert!((0..3).all(|i| app.is_hunk_reviewed(i, 0)));
+    app.guide.tour_pos = None;
+    app.rebuild_annotations();
+    app.move_cursor_to_annotation(0);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)), "everything reviewed");
+}
+
+#[test]
+fn pending_overview_title_names_the_running_review() {
+    let (app, _d) = round_app(serde_json::json!({
+        "assisted_version": 1, "status": "pending", "chunks": []}));
+    assert!(app.guide_pending());
+    let (left, _) = app.guide_panel_title(200);
+    assert_eq!(
+        left,
+        " Overview \u{b7} AI review running \u{b7} model opinions, not verdicts "
+    );
+}
+
+fn local_hhmm(t: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(t)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%H:%M")
+        .to_string()
+}
+
+#[test]
+fn overview_title_time_is_local() {
+    let (app, _d) = rich_app();
+    let (left, _) = app.guide_panel_title(200);
+    let want = format!(" \u{b7} {} \u{b7} 74s", local_hhmm("2026-01-02T13:40:12Z"));
+    assert!(left.contains(&want), "{left:?} should contain {want:?}");
 }

@@ -121,9 +121,10 @@ Nothing is shown while there is no file. `:assisted` then answers
 
 A producer can write the file before its AI review has finished, with the top-level field `"status": "pending"`. The
 status segment then reads `assisted · AI review running (2 min)`, counted from `producer.created_at` (or the file's
-modification time), and the Overview panel shows what the file already holds, typically the task, summary, claims and
-walkthrough from the agent that made the change, with a row `AI review running · started 14:02`. When the final file
-replaces it, the message is `assisted review: AI review finished · 5 chunks`. The tuicr-assisted-trust-calibration
+modification time), the Overview title reads `Overview · AI review running · model opinions, not verdicts`, and the
+panel shows what the file already holds, typically the task, summary, claims and walkthrough from the agent that made
+the change, with a row `AI review running · started 14:02` (local time, as the time in the title). When the final
+file replaces it, the message is `assisted review: AI review finished · 5 chunks`. The tuicr-assisted-trust-calibration
 skill writes the pending file and opens tuicr before it starts the AI review, so you can read the summary and the code
 while it runs.
 
@@ -328,7 +329,7 @@ One UTF-8 JSON object. Unknown fields are ignored.
 | `chunks[].delta` | no | From round 2: `unchanged`, `changed` or `new` since the previous round |
 | `chunks[].ranges` | yes (at least one) | `file`, optional `side` (`new` default, or `old`), `start`, `end`, `anchor_text`; no `start`/`end` means the whole file |
 | `files` | no | Per-file `path`, `examined`, `facts`, `risk` |
-| `findings` | no | Judge findings: `id`, `level` (`attention`, `review`, `checked`), `category`, `title`, `body`, `failure_scenario`, `file`, `line`, `anchor_text`, `status` (`open` by default, `resolved` when fixed since the previous round) |
+| `findings` | no | Judge findings: `id`, `level` (`attention`, `review`, `checked`), `category`, `title`, `body`, `failure_scenario`, `file`, `line`, `anchor_text`, `status` (`open` by default, `resolved` when fixed since the previous round). `line` is optional: a resolved finding whose code is gone has none and is kept as history; an open finding without one is listed as unanchored (`no line`) |
 
 `file` is the path tuicr displays: the new path for a rename, the old path for a deletion. `anchor_text` is the
 exact text of line `start` on that side (compared after trimming whitespace); when it differs from the diff, the
