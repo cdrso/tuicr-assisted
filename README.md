@@ -164,6 +164,7 @@ problem), `△` (worth a look) or `✓` (checked). Both come from the AI review 
 |---|---|
 | `>` / `<` | Next / previous stop |
 | `a` | Approve the chunk under the cursor; press again to undo |
+| `Enter` on a chunk row | Open or close all hunks of the chunk |
 | `f` / `F` | Next / previous finding (findings are shown under the line they refer to) |
 | `p` | Copy the finding at the cursor into a comment of your own |
 | `?` in the Overview panel, `:assisted help` | Explain how assisted review works |

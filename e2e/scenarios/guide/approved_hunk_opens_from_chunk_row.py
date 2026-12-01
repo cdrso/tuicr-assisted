@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # In an assisted review, an approved hunk collapses under its `┄ ✓ C2 …` chunk row. `Enter` on that chunk row opens the
-# hunk (body and its `↓` row back, still approved), as `Enter` on its `✓ @@` row does; the chunk row is the first row
-# of the stop, so it is where readers press it. Found by the user on a real review.
+# hunk (body and its `↓` row back, still approved); the chunk row is the first row of the stop, so it is where readers
+# press it. Found by the user on a real review. Since T17 the key opens the whole chunk (here a chunk of one hunk) and
+# the message names the chunk (`C2 expanded`); chunk_row_toggles_whole_chunk.py pins the several-hunk case.
 import json
 
 from e2e import Scenario, repos, scenario
@@ -33,6 +34,6 @@ def main(s: Scenario) -> None:
     tui.keys("a").wait_for("approved C2 · C1 still open").wait_gone("row ten CHANGED")
     tui.wait_for(r"▶ +✓ @@ -7,7 \+7,7 @@").reject(r"↓ expand")  # its own `↓` row is gone
     tui.keys("k").wait_for(r"▶ +┄ ✓ C2 · Ten")  # the cursor on the chunk row
-    tui.keys("Enter").wait_for("row ten CHANGED").expect(r"↓ expand").expect("Hunk expanded")
+    tui.keys("Enter").wait_for("row ten CHANGED").expect(r"↓ expand").expect("C2 expanded")
     tui.expect(r"✓ @@ -7,7 \+7,7 @@").expect("1/2 approved")  # still approved
     tui.quit()

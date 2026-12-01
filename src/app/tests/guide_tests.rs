@@ -2892,8 +2892,9 @@ fn panel_hint_and_help_popup_advertise_the_help() {
     );
 }
 
-/// T13 in a guided review: `Enter` on the `┄ ✓ C1 …` chunk header row of an approved hunk opens that hunk, as
-/// `Enter` on its `✓ @@` row does. The chunk row is the first row of the stop, so it is where readers press it.
+/// T13 in a guided review: `Enter` on the `┄ ✓ C1 …` chunk header row of an approved hunk opens it. T17 widened the
+/// rule to the whole chunk (here a chunk of one hunk, so the same result, but the message names the chunk). The chunk
+/// row is the first row of the stop, so it is where readers press it.
 #[test]
 fn enter_on_chunk_header_row_opens_the_approved_hunk_below_it() {
     let (mut app, _) = app_with(vec![two_far_hunks()]);
@@ -2929,12 +2930,12 @@ fn enter_on_chunk_header_row_opens_the_approved_hunk_below_it() {
         .expect("chunk header row above the approved hunk");
     app.diff_state.cursor_line = header_row;
     assert!(
-        app.guide_toggle_open_from_chunk_header(),
+        app.guide_toggle_chunk_collapse(),
         "Enter on the chunk row is handled"
     );
     assert!(!app.should_collapse_hunk(0, 0), "the hunk is open");
     assert!(app.is_hunk_reviewed(0, 0), "and still reviewed");
-    assert_eq!(message(&app), "Hunk expanded (still reviewed)");
+    assert_eq!(message(&app), "C1 expanded");
     let row = app
         .line_annotations
         .iter()
@@ -2950,16 +2951,235 @@ fn enter_on_chunk_header_row_opens_the_approved_hunk_below_it() {
         })
         .unwrap();
     app.diff_state.cursor_line = row;
-    assert!(app.guide_toggle_open_from_chunk_header());
+    assert!(app.guide_toggle_chunk_collapse());
     assert!(app.should_collapse_hunk(0, 0), "Enter again closes it");
 }
 
 /// Off a chunk header row, the guide hook declines and leaves the cursor alone.
 #[test]
-fn guide_toggle_open_declines_off_chunk_header_rows() {
+fn guide_toggle_chunk_declines_off_chunk_header_rows() {
     let (mut app, _) = app_with(vec![two_far_hunks()]);
     let _dir = load_two(&mut app);
     app.diff_state.cursor_line = 0;
-    assert!(!app.guide_toggle_open_from_chunk_header());
+    assert!(!app.guide_toggle_chunk_collapse());
     assert_eq!(app.diff_state.cursor_line, 0);
+}
+
+// ---- T17: `Enter` on a chunk row opens or closes the whole chunk ----
+
+const C1_TWO_FILES: &str = r#"{"id":"C1","title":"T C1","ranges":[{"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"},{"file":"src/b.rs","side":"new","start":2,"end":2,"anchor_text":"let y = 1;"}]}"#;
+
+fn load_json(app: &mut App, json: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assisted.json");
+    write(&path, json);
+    app.load_guide(path);
+    close_panel(app);
+    dir
+}
+
+/// A and B each with one hunk, both in chunk C1, the cursor on the chunk row above A's hunk.
+fn app_with_chunk_across_two_files() -> (App, tempfile::TempDir) {
+    let (mut app, _) = app();
+    let dir = load_json(&mut app, &guide_json(&[C1_TWO_FILES.to_string()]));
+    put_cursor_on_chunk_row(&mut app, 0);
+    (app, dir)
+}
+
+fn chunk_row_of(app: &App, file_idx: usize) -> usize {
+    app.line_annotations
+        .iter()
+        .position(|a| {
+            matches!(
+                a,
+                AnnotatedLine::GuideChunkHeader { file_idx: f, hunk_idx: 0, .. } if *f == file_idx
+            )
+        })
+        .expect("chunk header row")
+}
+
+fn put_cursor_on_chunk_row(app: &mut App, file_idx: usize) {
+    app.diff_state.cursor_line = chunk_row_of(app, file_idx);
+}
+
+fn press_enter(app: &mut App) {
+    crate::handler::handle_diff_action(app, crate::input::Action::SelectFile);
+}
+
+#[test]
+fn enter_on_chunk_row_collapses_every_hunk_of_the_chunk() {
+    let (mut app, _dir) = app_with_chunk_across_two_files();
+    assert!(!app.should_collapse_hunk(0, 0) && !app.should_collapse_hunk(1, 0));
+
+    press_enter(&mut app);
+
+    assert!(app.should_collapse_hunk(0, 0), "A's hunk is closed");
+    assert!(app.should_collapse_hunk(1, 0), "B's hunk is closed");
+    assert_eq!(message(&app), "C1 collapsed");
+    // The cursor stays on the same chunk row of A, wherever the rows went.
+    assert_eq!(app.diff_state.cursor_line, chunk_row_of(&app, 0));
+}
+
+#[test]
+fn enter_again_opens_them_all() {
+    let (mut app, _dir) = app_with_chunk_across_two_files();
+    press_enter(&mut app);
+    assert!(app.should_collapse_hunk(0, 0) && app.should_collapse_hunk(1, 0));
+
+    press_enter(&mut app);
+
+    assert!(!app.should_collapse_hunk(0, 0) && !app.should_collapse_hunk(1, 0));
+    assert_eq!(message(&app), "C1 expanded");
+    assert_eq!(app.diff_state.cursor_line, chunk_row_of(&app, 0));
+}
+
+#[test]
+fn chunk_with_one_open_hunk_collapses_on_enter() {
+    let (mut app, _dir) = app_with_chunk_across_two_files();
+    // Fold A's hunk with `Enter` on its own `@@` row: B's stays open.
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).unwrap();
+    press_enter(&mut app);
+    assert!(app.should_collapse_hunk(0, 0) && !app.should_collapse_hunk(1, 0));
+
+    put_cursor_on_chunk_row(&mut app, 0);
+    press_enter(&mut app);
+
+    assert!(
+        app.should_collapse_hunk(0, 0) && app.should_collapse_hunk(1, 0),
+        "any open hunk means the chunk closes"
+    );
+    assert_eq!(message(&app), "C1 collapsed");
+}
+
+/// `long.rs` (two hunks) and `b.rs`: C1 = long.rs hunk 0 and b.rs, C2 = long.rs hunk 1. Approving C1 leaves
+/// `long.rs` itself unreviewed, so its chunk row stays drawn. The cursor is on C1's chunk row above long.rs hunk 0.
+fn app_with_approved_chunk_across_two_files() -> (App, tempfile::TempDir) {
+    let (mut app, _) = app_with(vec![two_far_hunks(), file("src/b.rs", "    let y = 1;")]);
+    let c1 = r#"{"id":"C1","title":"T C1","ranges":[{"file":"src/long.rs","side":"new","start":31,"end":31},{"file":"src/b.rs","side":"new","start":2,"end":2,"anchor_text":"let y = 1;"}]}"#;
+    let c2 = r#"{"id":"C2","title":"T C2","ranges":[{"file":"src/long.rs","side":"new","start":100,"end":101}]}"#;
+    let dir = load_json(&mut app, &guide_json(&[c1.to_string(), c2.to_string()]));
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).unwrap();
+    app.guide_approve_current_chunk();
+    assert!(app.is_hunk_reviewed(0, 0) && app.is_hunk_reviewed(1, 0));
+    app.diff_state.cursor_line = chunk_row_of(&app, 0);
+    (app, dir)
+}
+
+#[test]
+fn approved_chunk_opens_whole_on_enter_and_stays_approved() {
+    let (mut app, _dir) = app_with_approved_chunk_across_two_files();
+    assert!(app.should_collapse_hunk(0, 0) && app.should_collapse_hunk(1, 0));
+
+    press_enter(&mut app);
+
+    assert!(!app.should_collapse_hunk(0, 0) && !app.should_collapse_hunk(1, 0));
+    assert!(app.is_hunk_reviewed(0, 0) && app.is_hunk_reviewed(1, 0));
+    assert_eq!(message(&app), "C1 expanded");
+    // And closing it again returns to the approved look.
+    press_enter(&mut app);
+    assert!(app.should_collapse_hunk(0, 0) && app.should_collapse_hunk(1, 0));
+    assert!(app.is_hunk_reviewed(0, 0) && app.is_hunk_reviewed(1, 0));
+}
+
+/// Every file's reviewed flag and sorted hunk marks, to compare before and after.
+fn review_marks(app: &App) -> Vec<(PathBuf, bool, Vec<String>)> {
+    let mut marks: Vec<_> = app
+        .session
+        .files
+        .iter()
+        .map(|(path, review)| {
+            let mut hunks: Vec<String> = review.reviewed_hunks.iter().cloned().collect();
+            hunks.sort();
+            (path.clone(), review.reviewed, hunks)
+        })
+        .collect();
+    marks.sort();
+    marks
+}
+
+#[test]
+fn chunk_toggle_never_changes_review_marks() {
+    let (mut app, _dir) = app_with_chunk_across_two_files();
+    let before = review_marks(&app);
+    press_enter(&mut app);
+    press_enter(&mut app);
+    press_enter(&mut app);
+    assert_eq!(review_marks(&app), before, "unreviewed stays unreviewed");
+    assert!(!app.is_hunk_reviewed(0, 0) && !app.is_hunk_reviewed(1, 0));
+
+    let (mut app, _dir) = app_with_approved_chunk_across_two_files();
+    let approved = review_marks(&app);
+    press_enter(&mut app);
+    press_enter(&mut app);
+    assert_eq!(review_marks(&app), approved, "approved stays approved");
+    assert!(app.is_hunk_reviewed(0, 0) && app.is_hunk_reviewed(1, 0));
+}
+
+/// A whole-file stop (a file without hunks) follows the chunk like a hunk stop, through the file-level override.
+#[test]
+fn chunk_toggle_includes_whole_file_stops() {
+    let hunks: Vec<DiffHunk> = Vec::new();
+    let image = DiffFile {
+        old_path: None,
+        new_path: Some(PathBuf::from("img.png")),
+        status: FileStatus::Modified,
+        content_hash: DiffFile::compute_content_hash(&hunks),
+        hunks,
+        is_binary: true,
+        is_too_large: false,
+        is_commit_message: false,
+    };
+    let (mut app, _) = app_with(vec![file("src/a.rs", "    let x = 1;"), image]);
+    let json = r#"{"id":"C1","title":"T C1","ranges":[{"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"},{"file":"img.png"}]}"#;
+    let _dir = load_json(&mut app, &guide_json(&[json.to_string()]));
+    let idx = |name: &str| {
+        app.diff_files
+            .iter()
+            .position(|f| f.display_path() == &PathBuf::from(name))
+            .unwrap()
+    };
+    let (code, bin) = (idx("src/a.rs"), idx("img.png"));
+    put_cursor_on_chunk_row(&mut app, code);
+    assert!(!app.should_collapse_hunk(code, 0) && !app.should_collapse_file(bin));
+
+    press_enter(&mut app);
+    assert!(app.should_collapse_hunk(code, 0) && app.should_collapse_file(bin));
+    assert!(!app.session.is_file_reviewed(&PathBuf::from("img.png")));
+
+    press_enter(&mut app);
+    assert!(!app.should_collapse_hunk(code, 0) && !app.should_collapse_file(bin));
+}
+
+/// The cursor on a rationale row (row 1 of the header block) stays on that row: the block keeps its rows when the
+/// chunk collapses, and the cursor is re-found by (file, hunk, row) rather than left on a stale index. (Were the block
+/// ever shorter afterwards, the cursor would fall back to its title row.)
+#[test]
+fn chunk_toggle_keeps_the_cursor_on_its_rationale_row() {
+    let (mut app, _) = app();
+    let c1 = r#"{"id":"C1","title":"T C1","rationale":"Both files change together.","ranges":[{"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"},{"file":"src/b.rs","side":"new","start":2,"end":2,"anchor_text":"let y = 1;"}]}"#;
+    let _dir = load_json(&mut app, &guide_json(&[c1.to_string()]));
+    let title = chunk_row_of(&app, 0);
+    assert!(matches!(
+        app.line_annotations[title + 1],
+        AnnotatedLine::GuideChunkHeader {
+            file_idx: 0,
+            hunk_idx: 0,
+            row: 1
+        }
+    ));
+    app.diff_state.cursor_line = title + 1;
+
+    press_enter(&mut app);
+
+    assert!(app.should_collapse_hunk(0, 0) && app.should_collapse_hunk(1, 0));
+    let title = chunk_row_of(&app, 0);
+    assert_eq!(
+        app.diff_state.cursor_line,
+        title + 1,
+        "still on the rationale row"
+    );
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::GuideChunkHeader { row: 1, .. }
+    ));
 }

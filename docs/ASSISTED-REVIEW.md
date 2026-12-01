@@ -43,7 +43,7 @@ JetBrains Research, ESEM 2026, [arXiv:2606.01969](https://arxiv.org/abs/2606.019
 | Context | The unchanged lines between hunks. tuicr hides them; `Enter` on an `↑ expand` or `↓ expand` row shows up to 20 more |
 | Author | The agent that made the change. It may add the task, a summary, a walkthrough and claims to the file |
 | AI review | A second model run, separate from the author, that reads the diff without seeing the conversation that produced it. It writes the chunks, the risk ratings and the findings. The file format calls it `judge` |
-| Chunk | One logical part of the change: the hunks, possibly in several files, that belong together. Each chunk has an id (`C1`), a title, a rationale and a risk |
+| Chunk | One logical part of the change: the hunks, possibly in several files, that belong together. Each chunk has an id (`C1`), a title, a rationale and a risk. `Enter` on its header row opens or closes all its hunks at once |
 | Stop | One hunk of a chunk, or a whole file for a binary or hunk-less file. A chunk with three hunks has three stops |
 | Tour | All stops in reading order, chunk by chunk, ending with "Not in any chunk" (`—`), which holds every hunk that no chunk covers |
 | Risk | Likelihood of a defect times its impact: `H` high (do not merge without a human reading it), `M` medium (worth a careful read), `L` low (mechanical or low impact), `?` not assessed. Each rating carries its reasons and its source: `AI review`, `author`, `heuristic` or `you` |
@@ -163,6 +163,7 @@ While a file is loaded, these keys walk the tour. They do not exist without a fi
 | `>` | Go to the next stop of the tour |
 | `<` | Go to the previous stop |
 | `a` | Approve the current chunk (see Approving below) |
+| `Enter` on a chunk row | Open or close all hunks of the chunk (see Chunk headers in the diff) |
 | `f` / `F` | Go to the next / previous finding in the diff (see [Findings in the diff](#findings-in-the-diff)) |
 | `p` | Copy the finding at the cursor into your own comment (see [Findings in the diff](#findings-in-the-diff)) |
 | `?` in the Overview panel | Expand / collapse [How does this work?](#how-does-this-work) (also `:assisted help`) |
@@ -196,6 +197,10 @@ Every hunk that is a stop gets a header block directly above its `@@` line while
   `AI review:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
   the only signal.
 - A reviewed hunk (collapsed by tuicr) shows only the title row, with `✓` after the dashes.
+- `Enter` on any row of the header block closes every hunk of that chunk, in all its files, when any of them is open,
+  and opens them all otherwise; the message is `C1 collapsed` or `C1 expanded`, and the cursor stays on the row. It
+  never changes a reviewed mark, so an approved chunk (collapsed by default) opens whole and stays approved. To open
+  or close one hunk of the chunk, press `Enter` on its `@@` row.
 - The rows are read-only context. `:assisted off` removes every one of them.
 
 ## Findings in the diff

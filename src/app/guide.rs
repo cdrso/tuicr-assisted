@@ -1150,23 +1150,101 @@ impl App {
             .map_or("\u{2014}".to_string(), |c| c.id.clone())
     }
 
-    /// `Enter` on a `┄ C1 …` chunk header row opens or closes the hunk below it, like `Enter` on its `@@` row. Returns false (cursor untouched) off such a row.
-    pub fn guide_toggle_open_from_chunk_header(&mut self) -> bool {
+    /// `Enter` on a `┄ C1 …` chunk header row (any of its rows) opens or closes the whole chunk: when any of its
+    /// anchored stops is shown open, every stop closes; otherwise every stop opens. Hunk stops use
+    /// `hunk_collapse_override`, whole-file stops the file-level `collapse_override` (as `Space`). Reviewed marks
+    /// never change. The cursor stays on the same chunk row. Returns false off a chunk header row.
+    pub fn guide_toggle_chunk_collapse(&mut self) -> bool {
         let Some(&AnnotatedLine::GuideChunkHeader {
-            file_idx, hunk_idx, ..
+            file_idx: row_file,
+            hunk_idx: row_hunk,
+            row,
         }) = self.line_annotations.get(self.diff_state.cursor_line)
         else {
             return false;
         };
-        let Some(header_line) = self.hunk_header_line(file_idx, hunk_idx) else {
+        let Some(row_path) = self
+            .diff_files
+            .get(row_file)
+            .map(|f| f.display_path().clone())
+        else {
             return false;
         };
-        let back = self.diff_state.cursor_line;
-        self.diff_state.cursor_line = header_line;
-        if !self.toggle_hunk_collapse() {
-            self.diff_state.cursor_line = back;
+        let Some(ci) = self.guide.loaded.as_ref().and_then(|loaded| {
+            loaded
+                .anchored
+                .chunk_positions_for_hunk(&row_path, row_hunk)
+                .first()
+                .copied()
+        }) else {
             return false;
+        };
+        // (file_idx, hunk_idx) of every stop that is in the diff; `None` is a whole-file stop.
+        let stops: Vec<(usize, Option<usize>)> =
+            self.guide.loaded.as_ref().unwrap().anchored.chunks[ci]
+                .stops
+                .iter()
+                .filter_map(|stop| {
+                    let file_idx = self
+                        .diff_files
+                        .iter()
+                        .position(|f| f.display_path() == &stop.path)?;
+                    Some((file_idx, stop.hunk_idx))
+                })
+                .collect();
+        let any_open = stops.iter().any(|&(file_idx, hunk_idx)| match hunk_idx {
+            Some(h) => !self.should_collapse_hunk(file_idx, h),
+            None => !self.should_collapse_file(file_idx),
+        });
+        let collapse = any_open;
+        for &(file_idx, hunk_idx) in &stops {
+            match hunk_idx {
+                Some(h) => {
+                    let file = &self.diff_files[file_idx];
+                    if let Some(key) = file.hunk_review_key(h) {
+                        let target = (file.display_path().clone(), key);
+                        if self.revealed_reviewed_hunk.as_ref() == Some(&target) {
+                            self.revealed_reviewed_hunk = None;
+                        }
+                        self.hunk_collapse_override.insert(target, collapse);
+                    }
+                }
+                None => {
+                    let file = &self.diff_files[file_idx];
+                    let (path, content_hash) = (file.display_path().clone(), file.content_hash);
+                    if self.revealed_reviewed_file.as_ref() == Some(&path) {
+                        self.revealed_reviewed_file = None;
+                    }
+                    self.collapse_override.insert(
+                        path,
+                        CollapseOverride {
+                            collapsed: collapse,
+                            content_hash,
+                        },
+                    );
+                }
+            }
         }
+        let id = self.guide_chunk_id(ci);
+        self.rebuild_annotations();
+        // The same row, or the block's title row when the block no longer has that many rows.
+        let find = |app: &Self, wanted: usize| {
+            app.line_annotations.iter().position(|a| {
+                matches!(
+                    a,
+                    AnnotatedLine::GuideChunkHeader { file_idx, hunk_idx, row: r }
+                        if (*file_idx, *hunk_idx, *r) == (row_file, row_hunk, wanted)
+                )
+            })
+        };
+        if let Some(line) = find(self, row).or_else(|| find(self, 0)) {
+            self.diff_state.cursor_line = line;
+        }
+        self.ensure_cursor_visible();
+        self.set_message(format!(
+            "{id} {}",
+            if collapse { "collapsed" } else { "expanded" }
+        ));
         true
     }
 
@@ -1465,6 +1543,7 @@ const HELP_COPY: &[HelpLine] = &[
     HelpLine::Heading("Keys"),
     HelpLine::Row("> / <", "next / previous stop", 20),
     HelpLine::Row("a", "approve the chunk; again to undo", 20),
+    HelpLine::Row("Enter (chunk row)", "open / close the whole chunk", 20),
     HelpLine::Row("f / F", "next / previous finding", 20),
     HelpLine::Row("p", "copy the finding into a comment", 20),
     HelpLine::Row("<leader>o", "open / close this panel", 20),

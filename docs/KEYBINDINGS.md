@@ -31,7 +31,7 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |
 | `Esc` | Clear search-match highlighting; the pattern is kept so `n` / `N` still work |
-| `Enter` | Expand or collapse hidden context between hunks, or open / close the hunk on its `@@` row without changing its reviewed mark |
+| `Enter` | Expand or collapse hidden context between hunks, or open / close the hunk on its `@@` row without changing its reviewed mark (in an assisted review, on a chunk row: all hunks of the chunk) |
 | `Shift-Enter` | Expand the whole gap at the cursor at once (or collapse it) |
 | `zt` | Scroll cursor to top of screen |
 | `zz` | Center cursor on screen |
