@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Producer tooling for tuicr assisted-review files (format: docs/ASSISTED-REVIEW.md): facts, numbered-diff, check, show,
-merge.
+"""Producer tooling for tuicr assisted-review files (format: docs/ASSISTED-REVIEW.md): facts, numbered-diff, location,
+pending, check, show, merge, worktree.
 
 Python stdlib only; run as `python3 -I skills/tuicr-assisted-trust-calibration/assisted.py <command>`. Git only. Paths and
 statuses come from `git diff --name-status -z -M`; patch text is used only for hunk line numbers (AGENTS.md invariant 1).
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlparse
 from dataclasses import dataclass, field
 
 DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M"]
@@ -30,39 +31,158 @@ class Fail(Exception):
 
 
 # ---- git ---------------------------------------------------------------------------------------------------------
-def git(repo, *args, check=True):
-    p = subprocess.run(
+def run_git(repo, *args):
+    return subprocess.run(
         ["git", "-C", repo, "-c", "core.quotePath=false", *args],
         check=False,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+
+
+def git(repo, *args, check=True):
+    p = run_git(repo, *args)
     if check and p.returncode != 0:
         raise Fail(f"git {' '.join(args[:2])} failed: {p.stderr.decode('utf-8', 'replace').strip()}")
     return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else ""
 
 
+def rev_sha(repo, rev, what="revision"):
+    """Full SHA of a commit-ish, or Fail."""
+    if rev.startswith("-"):
+        raise Fail(f"bad {what} {rev!r}")
+    p = run_git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    if p.returncode != 0:
+        raise Fail(f"cannot resolve {what} {rev!r}")
+    return p.stdout.decode().strip()
+
+
+def has_commit(repo, sha):
+    return run_git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+
+
+def empty_tree(repo):
+    return git(repo, "hash-object", "-t", "tree", "/dev/null").strip()
+
+
+# ---- pull requests (GitHub, through gh) --------------------------------------------------------------------------
+PR_FIELDS = "url,number,headRefOid,baseRefOid,baseRefName"
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+OID_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+REMOTE_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
+
+
+def pr_info(repo, number):
+    """`gh pr view` for the PR, run in the repo. -> dict(host, owner, repo, number, head, base, base_ref)."""
+    try:
+        p = subprocess.run(
+            ["gh", "pr", "view", str(number), "--json", PR_FIELDS],
+            cwd=repo,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as e:
+        raise Fail(f"cannot run gh (is the GitHub CLI installed?): {e}")
+    if p.returncode != 0:
+        raise Fail(f"gh pr view {number} failed: {p.stderr.decode('utf-8', 'replace').strip()}")
+    try:
+        j = json.loads(p.stdout)
+        u = urlparse(j["url"])
+        parts = u.path.strip("/").split("/")
+        owner, name, kind, num = parts[:4]
+        info = {"host": (u.hostname or "").lower(), "owner": owner, "repo": name, "number": int(num),
+                "head": j["headRefOid"], "base": j["baseRefOid"], "base_ref": j["baseRefName"]}  # fmt: skip
+        assert kind == "pull" and len(parts) == 4
+    except (ValueError, KeyError, TypeError, AssertionError):
+        raise Fail("unexpected `gh pr view` output; expected a GitHub pull request URL and the commit ids")
+    if not all(NAME_RE.match(x) and x not in (".", "..") for x in (info["host"], owner, name)):
+        raise Fail(f"unusable pull request URL {j['url']!r}")
+    if not (OID_RE.match(info["head"]) and OID_RE.match(info["base"])) or info["base_ref"].startswith("-"):
+        raise Fail("unexpected commit ids or base branch in `gh pr view` output")
+    return info
+
+
+def pr_remote(repo, info):
+    """The remote whose URL is the PR's repository, else that repository's URL."""
+    want = (info["host"], info["owner"].lower(), info["repo"].lower())
+    for name in git(repo, "remote").split():
+        m = REMOTE_RE.match(git(repo, "config", "--get", f"remote.{name}.url", check=False).strip())
+        if m and (m.group(1).lower(), m.group(2).lower(), m.group(3).lower()) == want:
+            return name
+    return f"https://{info['host']}/{info['owner']}/{info['repo']}"
+
+
+def pr_fetch(repo, info):
+    """Make the PR head and its base commit available locally (no network when both are already there)."""
+    if not (has_commit(repo, info["head"]) and has_commit(repo, info["base"])):
+        git(repo, "fetch", "--quiet", pr_remote(repo, info), f"refs/pull/{info['number']}/head",
+            f"refs/heads/{info['base_ref']}")  # fmt: skip
+    for sha in (info["head"], info["base"]):
+        if not has_commit(repo, sha):
+            raise Fail(f"commit {sha} is not available after fetching the pull request")
+
+
+@dataclass
+class Resolved:
+    args: list  # arguments after `git diff`
+    base_ref: str | None  # old side as a revision for `git log`; None when there is no history
+    key: str  # BASE in the assisted-review file location
+    head: str | None = None  # new-side commit of a -r or --pr target; None for -w
+
+
 @dataclass
 class Target:
-    worktree: bool
+    worktree: bool = False
     spec: str = ""
     untracked: bool = True  # worktree only; tuicr's include_untracked defaults to true
+    pr: int | None = None
+    cache: dict = field(default_factory=dict, compare=False, repr=False)
 
-    def diff_args(self):
-        if self.worktree:
-            return ["HEAD"]
-        if "..." in self.spec:
-            return [self.spec]
-        if ".." in self.spec:
+    def pr_info(self, repo):
+        if "pr" not in self.cache:
+            self.cache["pr"] = pr_info(repo, self.pr)
+        return self.cache["pr"]
+
+    def resolve(self, repo):
+        if repo in self.cache:
+            return self.cache[repo]
+        if self.pr is not None:
+            info = self.pr_info(repo)
+            pr_fetch(repo, info)
+            mb = git(repo, "merge-base", info["base"], info["head"], check=False).strip()
+            if not mb:
+                raise Fail("the pull request head and its base branch have no merge base")
+            r = Resolved([mb, info["head"]], mb, mb, info["head"])
+        elif self.worktree:
+            if run_git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").returncode == 0:
+                r = Resolved(["HEAD"], "HEAD", "HEAD")
+            else:  # unborn HEAD: everything is new
+                r = Resolved([empty_tree(repo)], None, "root")
+        elif "..." in self.spec:
+            a, b = self.spec.split("...", 1)
+            a, b = a or "HEAD", b or "HEAD"
+            mb = git(repo, "merge-base", rev_sha(repo, a), rev_sha(repo, b), check=False).strip()
+            if not mb:
+                raise Fail(f"{a!r} and {b!r} have no merge base")
+            r = Resolved([self.spec], mb, mb, rev_sha(repo, b))
+        elif ".." in self.spec:
             a, b = self.spec.split("..", 1)
-            return [a or "HEAD", b or "HEAD"]
-        raise Fail(f"bad range {self.spec!r}; expected A..B")
-
-    def base_ref(self):
-        if self.worktree:
-            return "HEAD"
-        return (self.spec.split("..", 1)[0]) or "HEAD"
+            a, b = a or "HEAD", b or "HEAD"
+            r = Resolved([a, b], a, rev_sha(repo, a), rev_sha(repo, b))
+        elif self.spec:
+            x = rev_sha(repo, self.spec)
+            parents = git(repo, "rev-list", "--parents", "-n", "1", x).split()[1:]
+            if parents:
+                r = Resolved([parents[0], x], parents[0], parents[0], x)
+            else:  # root commit: against the empty tree
+                r = Resolved([empty_tree(repo), x], None, "root", x)
+        else:
+            raise Fail("empty revision")
+        self.cache[repo] = r
+        return r
 
 
 @dataclass
@@ -187,8 +307,8 @@ def untracked_file(repo, rel):
 
 
 def load_diff(repo, target):
-    base = ["diff", *DIFF_FLAGS, *target.diff_args()]
-    entries = parse_name_status(git(repo, "diff", "--name-status", "-z", *DIFF_FLAGS, *target.diff_args()))
+    base = ["diff", *DIFF_FLAGS, *target.resolve(repo).args]
+    entries = parse_name_status(git(repo, "diff", "--name-status", "-z", *DIFF_FLAGS, *target.resolve(repo).args))
     sections = parse_patch(git(repo, *base[:1], "--patience", *base[1:]))
     if len(entries) != len(sections):
         raise Fail(f"git reported {len(entries)} files but the patch has {len(sections)} sections")
@@ -204,11 +324,30 @@ def load_diff(repo, target):
     return files
 
 
+def has_target(args):
+    return bool(args.w or args.r or args.pr is not None)
+
+
 def target_from(args):
-    return Target(True, untracked=not args.no_untracked) if args.w else Target(False, args.r)
+    if args.pr is not None:
+        return Target(pr=args.pr)
+    if args.w:
+        return Target(True, untracked=not args.no_untracked)
+    return Target(False, args.r)
 
 
 # ---- numbered-diff -----------------------------------------------------------------------------------------------
+def plain_diff(files):
+    """The unified diff the other commands assess (what `numbered_diff` numbers)."""
+    out = []
+    for f in files:
+        out += f.headers
+        for h in f.hunks:
+            out.append(h.header)
+            out += [r[1] if r[0] == "raw" else r[3] + r[4] for r in h.rows]
+    return "\n".join(out) + ("\n" if out else "")
+
+
 def numbered_diff(files):
     out = []
     for f in files:
@@ -242,7 +381,7 @@ TEST_RE = re.compile(r"(^|/)(tests?|__tests__|e2e|spec)/|(^|/)test_[^/]*$|_test\
 def facts(repo, target):
     files = load_diff(repo, target)
     tests = any(TEST_RE.search(f.path) for f in files)
-    base = target.base_ref()
+    base = target.resolve(repo).base_ref
     now = time.time()
     out, touches = [], []
     for f in files:
@@ -252,7 +391,7 @@ def facts(repo, target):
                 touches.append(label)
         hist = f.old_path or f.path
         n90, authors, days = 0, set(), None
-        if f.status[0] != "A":
+        if f.status[0] != "A" and base:
             log = git(repo, "log", "--since=90.days.ago", "--format=%an <%ae>", base, "--", hist, check=False)
             rows = [x for x in log.split("\n") if x]
             n90, authors = len(rows), set(rows)
@@ -279,6 +418,7 @@ def facts(repo, target):
 # ---- check -------------------------------------------------------------------------------------------------------
 LEVELS, SOURCES, SIDES = {"high", "medium", "low"}, {"judge", "author", "heuristic", "human"}, {"new", "old"}
 FLEVELS = {"attention", "review", "checked"}
+STATUSES, DELTAS, FSTATUSES = {"pending"}, {"unchanged", "changed", "new"}, {"open", "resolved"}
 CATEGORIES = {"bug", "security", "claim", "missing", "test", "perf", "intent", "other"}
 RESULTS = {"pass", "fail", "not_run"}
 WSRC = {"author", "judge"}
@@ -353,13 +493,17 @@ class Validator:
             self.strlist(o, "reasons", w)
 
     def assisted(self, g):
-        o = self.obj(g, "$", {"assisted_version", "producer", "target", "task", "summary", "walkthrough", "walkthrough_source",
+        o = self.obj(g, "$", {"assisted_version", "status", "round", "producer", "target", "task", "summary", "walkthrough", "walkthrough_source",
                             "claims", "touches", "checks", "judge_limits", "chunks", "files", "findings"},
                      ("assisted_version", "chunks"))
         if o is None:
             return
         if "assisted_version" in o and o["assisted_version"] != 1:
             self.r.err("assisted_version", "must be 1")
+        self.typed(o, "status", "$", str, "a string", STATUSES)
+        self.typed(o, "round", "$", int, "an integer")
+        if is_int(o.get("round")) and o["round"] < 1:
+            self.r.err("round", "rounds start at 1")
         for k in ("task", "summary", "walkthrough"):
             self.typed(o, k, "$", str, "a string")
         self.typed(o, "walkthrough_source", "$", str, "a string", WSRC)
@@ -395,7 +539,7 @@ class Validator:
         for i, c in enumerate(chunks):
             w = f"chunks[{i}]"
             c = self.obj(c, w, {"id", "title", "rationale", "rationale_source", "prompt_ref", "confidence", "risk",
-                                "depends_on", "ranges"}, ("id", "ranges"))
+                                "depends_on", "ranges", "delta"}, ("id", "ranges"))
             if c is None:
                 continue
             self.typed(c, "id", w, str, "a string")
@@ -410,6 +554,7 @@ class Validator:
             if not c.get("title"):
                 self.r.warn(f"{w}.title", "missing title")
             self.typed(c, "rationale_source", w, str, "a string", WSRC)
+            self.typed(c, "delta", w, str, "a string", DELTAS)
             self.level_obj(c, "confidence", w, False)
             self.level_obj(c, "risk", w, True)
             self.strlist(c, "depends_on", w)
@@ -461,7 +606,7 @@ class Validator:
         for i, f in enumerate(fs):
             w = f"findings[{i}]"
             f = self.obj(f, w, {"id", "level", "category", "title", "body", "failure_scenario", "file", "side", "line",
-                                "end_line", "anchor_text", "chunk", "source"}, ("id", "level", "title", "file", "line"))
+                                "end_line", "anchor_text", "chunk", "source", "status"}, ("id", "level", "title", "file", "line"))
             if f is None:
                 continue
             for k in ("id", "title", "body", "failure_scenario", "file", "anchor_text"):
@@ -470,6 +615,7 @@ class Validator:
             self.typed(f, "category", w, str, "a string", CATEGORIES)
             self.typed(f, "side", w, str, "a string", SIDES)
             self.typed(f, "source", w, str, "a string", SOURCES)
+            self.typed(f, "status", w, str, "a string", FSTATUSES)
             self.typed(f, "chunk", w, str, "a string")
             if isinstance(f.get("chunk"), str) and f["chunk"] not in ids:
                 self.r.err(f"{w}.chunk", f"unknown chunk {f['chunk']!r}")
@@ -582,8 +728,8 @@ def atomic_write(path, text):
 
 def cmd_check(args):
     rep = Report()
-    if args.fix and not (args.w or args.r):
-        raise Fail("--fix needs a target (--repo R with -w or -r A..B)")
+    if args.fix and not has_target(args):
+        raise Fail("--fix needs a target (--repo R with -w, -r SPEC or --pr N)")
     try:
         with open(args.file, encoding="utf-8") as fh:
             g = json.load(fh)
@@ -593,7 +739,7 @@ def cmd_check(args):
         return 1
     Validator(rep).assisted(g)
     walk_text(g, "$", rep)
-    if args.w or args.r:
+    if has_target(args):
         if not args.repo:
             raise Fail("a target needs --repo")
         fixed = []
@@ -724,8 +870,66 @@ def cmd_merge(args):
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "duration_s": max(0, int(time.time()) - args.started),
     }
+    if args.diff_out:  # the diff that was assessed; written before the JSON so the pair is never newer than its diff
+        if not (args.repo and has_target(args)):
+            raise Fail("--diff-out needs --repo and a target")
+        os.makedirs(os.path.dirname(os.path.abspath(args.diff_out)), exist_ok=True)
+        atomic_write(args.diff_out, plain_diff(load_diff(args.repo, target_from(args))))
     atomic_write(args.output, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
     print(f"merged: {len(g.get('chunks', []))} chunks, {len(g.get('findings', []))} findings, {len(g['files'])} files")
+    return 0
+
+
+# ---- location, pending, worktree ----------------------------------------------------------------------------------
+def cmd_location(args):
+    """Print the absolute path where tuicr looks for this review's file, and create its directory."""
+    t = target_from(args)
+    root = os.path.join(git(args.repo, "rev-parse", "--absolute-git-dir").strip(), "tuicr-assisted")
+    if t.pr is not None:
+        i = t.pr_info(args.repo)
+        path = os.path.join(root, "pr", i["host"], i["owner"], i["repo"], f"{i['number']}.json")
+    else:
+        path = os.path.join(root, "since", f"{t.resolve(args.repo).key}.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    print(path)
+    return 0
+
+
+def cmd_pending(args):
+    """Write a valid assisted-review file with `status: pending`, so tuicr can show the author notes at once."""
+    g = {"assisted_version": 1, "status": "pending",
+         "producer": {"name": "tuicr-assisted-trust-calibration", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+         "chunks": []}  # fmt: skip
+    notes = load_json(args.notes, "author notes") if args.notes else {}
+    for k in ("task", "summary", "claims"):
+        if k in notes:
+            g[k] = notes[k]
+    if "walkthrough" in notes:
+        g["walkthrough"], g["walkthrough_source"] = notes["walkthrough"], "author"
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    atomic_write(args.out, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+    return 0
+
+
+def cmd_worktree(args):
+    """Check the target's head commit out into a new detached worktree, so the judge reads the code under review
+    without touching the user's checkout. For --pr the head is the fetched pull request head."""
+    t = target_from(args)
+    if t.worktree:
+        raise Fail("worktree needs -r or --pr (uncommitted changes are in the checkout itself)")
+    git(args.repo, "worktree", "add", "--detach", "--quiet", args.dir, t.resolve(args.repo).head)
+    print(os.path.abspath(args.dir))
+    return 0
+
+
+def cmd_worktree_remove(args):
+    """Remove a worktree made by `worktree`. Safe to call again and after a failure."""
+    run_git(args.repo, "worktree", "remove", "--force", args.dir)
+    run_git(args.repo, "worktree", "prune")
+    try:
+        os.rmdir(args.dir)  # only an empty leftover (a failed add into a fresh temp dir), never a directory with files
+    except OSError:
+        pass
     return 0
 
 
@@ -733,7 +937,8 @@ def cmd_merge(args):
 def add_target(p, required):
     grp = p.add_mutually_exclusive_group(required=required)
     grp.add_argument("-w", action="store_true", help="working tree vs HEAD (git diff HEAD) plus untracked files")
-    grp.add_argument("-r", metavar="A..B", help="git diff A B")
+    grp.add_argument("-r", metavar="SPEC", help="A..B (git diff A B), A...B (merge base against B) or one revision X (X^ against X)")
+    grp.add_argument("--pr", type=int, metavar="N", help="GitHub pull request N: merge base of its base branch against its head (needs gh)")
     p.add_argument("--no-untracked", action="store_true",
                    help="with -w, leave untracked files out (for tuicr's include_untracked = false)")
 
@@ -741,7 +946,7 @@ def add_target(p, required):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="assisted.py", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("facts", "numbered-diff"):
+    for name in ("facts", "numbered-diff", "location"):
         p = sub.add_parser(name)
         p.add_argument("--repo", required=True)
         add_target(p, True)
@@ -755,10 +960,23 @@ def main(argv=None):
     p.add_argument("--judge", required=True)
     p.add_argument("--facts", required=True)
     p.add_argument("--author")
-    p.add_argument("--scope", required=True, choices=["worktree", "range"])
+    p.add_argument("--scope", required=True, choices=["worktree", "range", "pr"])
     p.add_argument("--model", required=True)
     p.add_argument("--started", required=True, type=int, metavar="EPOCH")
     p.add_argument("-o", "--output", required=True)
+    p.add_argument("--repo")
+    add_target(p, False)
+    p.add_argument("--diff-out", metavar="PATH", help="also save the assessed unified diff here (needs --repo and a target)")
+    p = sub.add_parser("pending")
+    p.add_argument("--out", required=True)
+    p.add_argument("--notes", metavar="AUTHOR.json")
+    p = sub.add_parser("worktree")
+    p.add_argument("--repo", required=True)
+    add_target(p, True)
+    p.add_argument("dir")
+    p = sub.add_parser("worktree-remove")
+    p.add_argument("--repo", required=True)
+    p.add_argument("dir")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "check":
@@ -767,6 +985,14 @@ def main(argv=None):
             return cmd_show(args)
         if args.cmd == "merge":
             return cmd_merge(args)
+        if args.cmd == "pending":
+            return cmd_pending(args)
+        if args.cmd == "worktree":
+            return cmd_worktree(args)
+        if args.cmd == "worktree-remove":
+            return cmd_worktree_remove(args)
+        if args.cmd == "location":
+            return cmd_location(args)
         files_target = target_from(args)
         if args.cmd == "facts":
             print(json.dumps(facts(args.repo, files_target), indent=2, ensure_ascii=False))

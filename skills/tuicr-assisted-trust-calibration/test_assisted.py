@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,9 +40,13 @@ def init(d):
     git(d, "init", "-q", "-b", "main")
 
 
-def cli(*args):
+def cli(*args, env=None):
     p = subprocess.run(
-        [sys.executable, "-I", str(ASSISTED_PY), *args], env=GIT_ENV, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        [sys.executable, "-I", str(ASSISTED_PY), *args],
+        env=env or GIT_ENV,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
     )
     return p.returncode, p.stdout, p.stderr
 
@@ -404,6 +409,314 @@ class TestMerge(Base):
         self.merge()
         rc, out, err = cli("check", str(self.out_p))
         self.assertEqual(rc, 0, out + err)
+
+
+def commit_file(d, name, content, msg):
+    write(Path(d) / name, content)
+    git(d, "add", "-A")
+    git(d, "commit", "-qm", msg)
+    return git(d, "rev-parse", "HEAD").strip()
+
+
+def gitdir(d):
+    return git(d, "rev-parse", "--absolute-git-dir").strip()
+
+
+class TestLocation(Base):
+    def loc(self, *target, repo=None, env=None):
+        rc, out, err = cli("location", "--repo", str(repo or self.repo), *target, env=env)
+        self.assertEqual(rc, 0, out + err)
+        path = out.strip()
+        self.assertTrue(os.path.isabs(path), path)
+        self.assertTrue(os.path.isdir(os.path.dirname(path)), path)
+        return path
+
+    def since(self, base, repo=None):
+        return os.path.join(gitdir(repo or self.repo), "tuicr-assisted", "since", f"{base}.json")
+
+    def history(self):
+        init(self.repo)
+        self.c1 = commit_file(self.repo, "a.txt", "one\n", "c1")
+        self.c2 = commit_file(self.repo, "a.txt", "one\ntwo\n", "c2")
+        self.c3 = commit_file(self.repo, "a.txt", "one\ntwo\nthree\n", "c3")
+
+    def saved_diff(self, *target, env=None):
+        """Run facts + merge --diff-out for the target and return the saved companion diff text."""
+        rc, out, err = cli("facts", "--repo", str(self.repo), *target, env=env)
+        self.assertEqual(rc, 0, err)
+        (self.dir / "facts.json").write_text(out)
+        (self.dir / "judge.json").write_text(json.dumps({"chunks": [], "judge_limits": ["x"]}))
+        diff_p = self.dir / "out" / "x.diff"
+        diff_p.parent.mkdir(exist_ok=True)
+        rc, out, err = cli(
+            "merge", "--judge", str(self.dir / "judge.json"), "--facts", str(self.dir / "facts.json"),
+            "--scope", "range", "--model", "m", "--started", "0", "-o", str(self.dir / "out" / "x.json"),
+            "--repo", str(self.repo), *target, "--diff-out", str(diff_p), env=env,
+        )  # fmt: skip
+        self.assertEqual(rc, 0, out + err)
+        return diff_p.read_text()
+
+    def test_location_worktree_is_since_head(self):
+        self.a_txt_repo()
+        self.assertEqual(self.loc("-w"), self.since("HEAD"))
+
+    def test_location_range_uses_resolved_a(self):
+        self.history()
+        self.assertEqual(self.loc("-r", "HEAD~2..HEAD"), self.since(self.c1))
+        self.assertRegex(self.since(self.c1), r"since/[0-9a-f]{40}\.json$")
+        self.assertEqual(self.loc("-r", f"{self.c2}..{self.c3}"), self.since(self.c2))
+
+    def test_location_three_dot_uses_merge_base(self):
+        init(self.repo)
+        m0 = commit_file(self.repo, "a.txt", "base\n", "m0")
+        git(self.repo, "checkout", "-qb", "feature")
+        commit_file(self.repo, "f.txt", "f\n", "f1")
+        git(self.repo, "checkout", "-q", "main")
+        m1 = commit_file(self.repo, "a.txt", "base\nmain moved\n", "m1")
+        self.assertNotEqual(m0, m1)
+        self.assertEqual(self.loc("-r", "main...feature"), self.since(m0))
+
+    def test_location_single_revision_uses_first_parent(self):
+        self.history()
+        self.assertEqual(self.loc("-r", self.c3), self.since(self.c2))
+        self.assertEqual(self.loc("-r", "HEAD~1"), self.since(self.c1))
+
+    def test_location_root_commit_and_unborn_head(self):
+        self.history()
+        self.assertEqual(self.loc("-r", self.c1), self.since("root"))
+        unborn = self.dir / "unborn"
+        unborn.mkdir()
+        init(unborn)
+        self.assertEqual(self.loc("-w", repo=unborn), self.since("root", repo=unborn))
+
+    def test_location_linked_worktree_has_its_own_git_dir(self):
+        self.history()
+        wt = self.dir / "wt"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(wt))
+        in_wt = self.loc("-w", repo=wt)
+        self.assertEqual(in_wt, self.since("HEAD", repo=wt))
+        self.assertNotEqual(in_wt, self.loc("-w"))
+        self.assertIn(os.path.join("worktrees", "wt", "tuicr-assisted"), in_wt)
+
+    def test_single_revision_diff_equals_git_diff(self):
+        self.history()
+        self.assertEqual(self.saved_diff("-r", self.c3), git(self.repo, "diff", f"{self.c3}^", self.c3))
+        rc, out, err = cli("numbered-diff", "--repo", str(self.repo), "-r", self.c3)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("    2     2   two", out.splitlines())
+        self.assertIn("          3 + three", out.splitlines())
+
+    def test_single_revision_root_commit_diffs_against_empty_tree(self):
+        self.history()
+        empty = git(self.repo, "hash-object", "-t", "tree", "/dev/null").strip()
+        self.assertEqual(self.saved_diff("-r", self.c1), git(self.repo, "diff", empty, self.c1))
+
+    def worktree(self, *target):
+        wt = self.dir / "judge-wt"
+        rc, out, err = cli("worktree", "--repo", str(self.repo), *target, str(wt))
+        return rc, wt, out + err
+
+    def test_worktree_for_a_range_is_at_its_head_commit(self):
+        self.history()
+        before = git(self.repo, "status", "--porcelain") + git(self.repo, "rev-parse", "HEAD")
+        rc, wt, msg = self.worktree("-r", f"{self.c1}..{self.c2}")  # B is not HEAD
+        self.assertEqual(rc, 0, msg)
+        self.assertEqual(git(wt, "rev-parse", "HEAD").strip(), self.c2)
+        self.assertEqual((wt / "a.txt").read_text(), "one\ntwo\n")
+        self.assertEqual(git(self.repo, "status", "--porcelain") + git(self.repo, "rev-parse", "HEAD"), before)
+        self.assertEqual((self.repo / "a.txt").read_text(), "one\ntwo\nthree\n")  # the checkout is untouched
+        for _ in range(2):  # removing twice is fine
+            rc, out, err = cli("worktree-remove", "--repo", str(self.repo), str(wt))
+            self.assertEqual(rc, 0, out + err)
+            self.assertFalse(wt.exists())
+        self.assertNotIn(str(wt), git(self.repo, "worktree", "list"))
+
+    def test_worktree_for_three_dot_and_single_revision(self):
+        self.history()
+        rc, wt, msg = self.worktree("-r", f"{self.c1}...{self.c2}")
+        self.assertEqual(rc, 0, msg)
+        self.assertEqual(git(wt, "rev-parse", "HEAD").strip(), self.c2)
+        cli("worktree-remove", "--repo", str(self.repo), str(wt))
+        rc, wt, msg = self.worktree("-r", self.c2)
+        self.assertEqual(rc, 0, msg)
+        self.assertEqual(git(wt, "rev-parse", "HEAD").strip(), self.c2)
+        cli("worktree-remove", "--repo", str(self.repo), str(wt))
+
+    def test_worktree_needs_a_commit_target(self):
+        self.history()
+        rc, wt, msg = self.worktree("-w")
+        self.assertEqual(rc, 2, msg)
+        self.assertIn("needs -r or --pr", msg)
+        self.assertFalse(wt.exists())
+
+    def test_check_accepts_single_revision(self):
+        self.history()
+        g = self.assisted()
+        g["chunks"][0]["ranges"] = [{"file": "a.txt", "side": "new", "start": 3, "end": 3}]
+        p = self.write_assisted(g)
+        rc, out, err = cli("check", str(p), "--repo", str(self.repo), "-r", self.c3)
+        self.assertEqual(rc, 0, out + err)
+        g["chunks"][0]["ranges"] = [{"file": "a.txt", "side": "new", "start": 40, "end": 40}]
+        rc, out, err = cli("check", str(self.write_assisted(g)), "--repo", str(self.repo), "-r", self.c3)
+        self.assertEqual(rc, 1, out + err)
+
+
+class TestPullRequest(Base):
+    def setUp(self):
+        super().setUp()
+        src = self.dir / "src"
+        src.mkdir()
+        init(src)
+        self.m0 = commit_file(src, "a.txt", "base\n", "m0")
+        git(src, "checkout", "-qb", "pr")
+        self.p1 = commit_file(src, "feature.txt", "feature\n", "p1")
+        git(src, "checkout", "-q", "main")
+        self.m1 = commit_file(src, "main_only.txt", "main moved\n", "m1")
+        self.bare = self.dir / "bare.git"
+        git(self.dir, "init", "-q", "--bare", str(self.bare))
+        git(src, "push", "-q", str(self.bare), "main:refs/heads/main", f"{self.p1}:refs/pull/7/head")
+        git(self.dir, "clone", "-q", "--no-local", "--branch", "main", str(self.bare), str(self.repo))
+        # origin looks like GitHub; the url rewrite sends the fetch to the local bare repository.
+        git(self.repo, "remote", "set-url", "origin", "https://github.com/acme/widgets.git")
+        git(self.repo, "config", f"url.{self.bare}.insteadOf", "https://github.com/acme/widgets.git")
+        has_head = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-e", self.p1], env=GIT_ENV, capture_output=True)
+        self.assertNotEqual(has_head.returncode, 0, "the clone must not have the PR head yet")
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        self.gh_args = self.dir / "gh-args.txt"
+        gh = bin_dir / "gh"
+        info = {"url": "https://github.com/acme/widgets/pull/7", "number": 7, "headRefOid": self.p1,
+                "baseRefOid": self.m1, "baseRefName": "main"}  # fmt: skip
+        gh.write_text(f"#!/bin/sh\necho \"$@\" > {self.gh_args}\ncat <<'EOF'\n{json.dumps(info)}\nEOF\n")
+        gh.chmod(0o755)
+        self.env = dict(GIT_ENV, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    def test_pr_location(self):
+        rc, out, err = cli("location", "--repo", str(self.repo), "--pr", "7", env=self.env)
+        self.assertEqual(rc, 0, out + err)
+        want = os.path.join(gitdir(self.repo), "tuicr-assisted", "pr", "github.com", "acme", "widgets", "7.json")
+        self.assertEqual(out.strip(), want)
+        self.assertTrue(os.path.isdir(os.path.dirname(want)))
+        self.assertIn("pr view 7 --json", self.gh_args.read_text())
+        for field in ("url", "number", "headRefOid", "baseRefOid", "baseRefName"):
+            self.assertIn(field, self.gh_args.read_text())
+
+    def merged_diff(self, *target):
+        rc, out, err = cli("facts", "--repo", str(self.repo), *target, env=self.env)
+        self.assertEqual(rc, 0, err)
+        (self.dir / "facts.json").write_text(out)
+        (self.dir / "judge.json").write_text(json.dumps({"chunks": [], "judge_limits": ["x"]}))
+        rc, out, err = cli(
+            "merge", "--judge", str(self.dir / "judge.json"), "--facts", str(self.dir / "facts.json"),
+            "--scope", "pr", "--model", "m", "--started", "0", "-o", str(self.dir / "o.json"),
+            "--repo", str(self.repo), *target, "--diff-out", str(self.dir / "o.diff"), env=self.env,
+        )  # fmt: skip
+        self.assertEqual(rc, 0, out + err)
+        return (self.dir / "o.diff").read_text()
+
+    def test_pr_diff_is_merge_base_to_head(self):
+        diff = self.merged_diff("--pr", "7")
+        self.assertEqual(git(self.repo, "cat-file", "-t", self.p1).strip(), "commit")  # fetched
+        self.assertEqual(diff, git(self.repo, "diff", self.m0, self.p1))
+        self.assertIn("feature.txt", diff)
+        self.assertNotIn("main_only.txt", diff)  # not the two-dot diff against the moved base
+        rc, out, err = cli("numbered-diff", "--repo", str(self.repo), "--pr", "7", env=self.env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("          1 + feature", out.splitlines())
+
+    def test_pr_check_anchors_against_pr_diff(self):
+        g = self.assisted()
+        g["chunks"][0]["ranges"] = [{"file": "feature.txt", "side": "new", "start": 1, "end": 1}]
+        p = self.write_assisted(g)
+        rc, out, err = cli("check", str(p), "--repo", str(self.repo), "--pr", "7", env=self.env)
+        self.assertEqual(rc, 0, out + err)
+
+    def test_pr_worktree_is_at_the_fetched_head(self):
+        wt = self.dir / "pr-wt"
+        rc, out, err = cli("worktree", "--repo", str(self.repo), "--pr", "7", str(wt), env=self.env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((wt / "feature.txt").read_text(), "feature\n")
+        self.assertFalse((wt / "main_only.txt").exists())
+        self.assertEqual(git(wt, "rev-parse", "HEAD").strip(), self.p1)
+        self.assertIn(str(wt), git(self.repo, "worktree", "list"))
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # the user's checkout is untouched
+        rc, out, err = cli("worktree-remove", "--repo", str(self.repo), str(wt), env=self.env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertFalse(wt.exists())
+        self.assertNotIn(str(wt), git(self.repo, "worktree", "list"))
+
+    def test_pr_without_gh_fails_cleanly(self):
+        only_git = self.dir / "only-git"
+        only_git.mkdir()
+        (only_git / "git").symlink_to(shutil.which("git"))
+        env = dict(GIT_ENV, PATH=str(only_git))  # git, but no gh
+        rc, out, err = cli("location", "--repo", str(self.repo), "--pr", "7", env=env)
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("gh", err)
+
+
+class TestPending(Base):
+    def pending(self, *extra):
+        out = self.dir / "sub" / "p.json"
+        rc, so, err = cli("pending", "--out", str(out), *extra)
+        self.assertEqual(rc, 0, so + err)
+        return out, json.loads(out.read_text())
+
+    def test_pending_file_without_notes(self):
+        out, g = self.pending()
+        self.assertEqual((g["assisted_version"], g["status"], g["chunks"]), (1, "pending", []))
+        self.assertRegex(g["producer"]["created_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        rc, so, err = cli("check", str(out))
+        self.assertEqual(rc, 0, so + err)
+        self.assertEqual(json.loads(so)["warnings"], [])
+        self.assertEqual([f.name for f in out.parent.iterdir()], ["p.json"])
+
+    def test_pending_file_carries_author_notes(self):
+        notes = self.dir / "author.json"
+        notes.write_text(json.dumps({"task": "t", "summary": "s", "claims": ["c"], "walkthrough": "w", "extra": 1}))
+        out, g = self.pending("--notes", str(notes))
+        self.assertEqual((g["task"], g["summary"], g["claims"], g["walkthrough"]), ("t", "s", ["c"], "w"))
+        self.assertEqual(g["walkthrough_source"], "author")
+        self.assertNotIn("extra", g)
+        rc, so, err = cli("check", str(out))
+        self.assertEqual(rc, 0, so + err)
+
+    def errs(self, g):
+        rc, out, err = cli("check", str(self.write_assisted(g)))
+        return rc, [(e["where"], e["message"]) for e in json.loads(out)["errors"]]
+
+    def test_check_status_must_be_pending(self):
+        rc, errs = self.errs(self.assisted(status="done"))
+        self.assertEqual(rc, 1)
+        self.assertIn("status", [w for w, _ in errs])
+        rc, errs = self.errs(self.assisted(status="pending"))
+        self.assertEqual((rc, errs), (0, []))
+
+    def test_check_round_is_a_positive_integer(self):
+        rc, errs = self.errs(self.assisted(round=0))
+        self.assertEqual(rc, 1)
+        self.assertIn("round", [w for w, _ in errs])
+        rc, errs = self.errs(self.assisted(round="2"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.errs(self.assisted(round=2)), (0, []))
+
+    def test_check_chunk_delta_enum(self):
+        g = self.assisted(round=2)
+        g["chunks"][0]["delta"] = "moved"
+        rc, errs = self.errs(g)
+        self.assertEqual(rc, 1)
+        self.assertIn("chunks[0].delta", [w for w, _ in errs])
+        for ok in ("unchanged", "changed", "new"):
+            g["chunks"][0]["delta"] = ok
+            self.assertEqual(self.errs(g), (0, []))
+
+    def test_check_finding_status_enum(self):
+        f = {"id": "F1", "level": "review", "title": "t", "file": "a.txt", "line": 1}
+        rc, errs = self.errs(self.assisted(findings=[dict(f, status="fixed")]))
+        self.assertEqual(rc, 1)
+        self.assertIn("findings[0].status", [w for w, _ in errs])
+        for ok in ("open", "resolved"):
+            self.assertEqual(self.errs(self.assisted(findings=[dict(f, status=ok)])), (0, []))
 
 
 if __name__ == "__main__":
