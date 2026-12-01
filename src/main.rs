@@ -353,6 +353,8 @@ fn main() -> anyhow::Result<()> {
     app.pending_start_line = cli_args.start_line;
     if let Some(path) = cli_args.guide_path.clone() {
         app.load_guide(std::path::PathBuf::from(path)); // guide:
+    } else {
+        app.start_guide_location(); // guide:
     }
 
     if let Err(e) = app.ensure_ephemeral_session_file() {

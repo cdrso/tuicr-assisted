@@ -313,9 +313,10 @@ In command mode,
 | `:diff` | Toggle diff view (unified / side-by-side) |
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
-| `:assisted` | Toggle the Overview panel; see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `:assisted` | Toggle the Overview panel; with nothing loaded, `no assisted review for this diff yet · ask your coding agent for one` (the file is watched in the repository's assisted-review location, see `:assisted path`); see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `:assisted path` | Show the path tuicr watches for the assisted-review file (the explicit one, else the repository location for the current review target), or `no assisted-review location (not a git repository)` |
 | `:assisted load <path>` | Load the assisted-review file at `<path>`; a successful load replaces the current file, a failed load keeps it |
-| `:assisted reload` | Re-read the file now; a failed reload keeps the previous one |
+| `:assisted reload` | Re-read the file now (or load it, if it has appeared); a failed reload keeps the previous one |
 | `:assisted help` | Open the Overview panel with "How does this work?" expanded |
 | `:assisted findings` | Hide / show the finding rows under their diff lines (default shown) |
 | `:assisted off` / `:assisted on` | Hide / show every assisted-review decoration and its keys (`>` `<` `a` `f` `F` `p` `<leader>o`); the plain diff is never affected |

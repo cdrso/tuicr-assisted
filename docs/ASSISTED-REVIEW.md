@@ -53,13 +53,39 @@ JetBrains Research, ESEM 2026, [arXiv:2606.01969](https://arxiv.org/abs/2606.019
 | Approve | `a` on any hunk of a chunk marks all of its hunks reviewed at once, which makes the chunk approved; `a` again undoes it. You do not need `R` on each hunk |
 | Unanchored | An item in the file that no longer matches the diff, because the code changed after the file was written. It is listed in the Overview panel, never drawn on the wrong lines |
 
-## Loading the file
+## Where tuicr finds the file
+
+You do not pass a path. tuicr looks for the file in a fixed place inside the repository's git directory, named after
+the change under review:
+
+| Review | File |
+|---|---|
+| Uncommitted changes (`tuicr -w`, staged, unstaged) | `<git dir>/tuicr-assisted/since/<HEAD>.json` |
+| A range or a commit (`tuicr -r A..B`, `-r A...B`, `-r X`) | `<git dir>/tuicr-assisted/since/<base>.json` |
+| A pull request (`tuicr pr N`) | `<git dir>/tuicr-assisted/pr/<host>/<owner>/<repo>/<N>.json` |
+
+`<git dir>` is what `git rev-parse --absolute-git-dir` prints in the repository or worktree under review (each linked
+worktree has its own). `<HEAD>` and `<base>` are full commit SHAs. `<base>` is the old side of the diff: `A` for
+`A..B`, the merge base of `A` and `B` for `A...B`, the first parent of `X` for `-r X`, and `root` when there is none (a
+root commit, or a repository without commits). Narrowing the commit selector does not change the path; the file is
+matched to the narrower diff instead. For a pull request, `<host>`, `<owner>` and `<repo>` are those of the pull
+request's repository, for example `pr/github.com/agavra/tuicr/504.json`. Any tool can compute the path with these
+rules; tuicr ignores other files in the directory.
+
+tuicr watches the path for the whole session (see [Reloading](#reloading)). While there is no file, nothing is shown
+and the assisted-review keys are not bound. When a file appears, it loads, and the Overview panel opens on the first
+successful load of the session. The path stays the same for every round of the same change, so the file the agent
+writes after fixing review comments replaces the previous one (see [Re-review rounds](#re-review-rounds)).
+`:assisted path` shows the path tuicr watches. The location exists only in a git repository (not for jj-only or
+Mercurial repositories, nor for `--file` and `-A`).
+
+To use a file from anywhere else, pass it explicitly; tuicr then uses that file for the rest of the session:
 
 ```sh
-tuicr -r HEAD~2..HEAD --assisted assisted.json
+tuicr -r HEAD~2..HEAD --assisted review.json
 ```
 
-`--assisted <path>` loads the file at startup. It cannot be combined with the `review` subcommand.
+`--assisted <path>` cannot be combined with the `review` subcommand.
 
 Inside tuicr:
 
@@ -72,11 +98,13 @@ Inside tuicr:
 | `:assisted on` | Show them again |
 | `:assisted findings` | Hide / show the finding rows under their diff lines (shown by default; see [Findings in the diff](#findings-in-the-diff)) |
 | `:assisted help` | Open the Overview panel with the "How does this work?" section expanded (see [How does this work?](#how-does-this-work)) |
+| `:assisted path` | Show the path tuicr watches for this review |
 
 The header carries a status segment while a file path is set:
 
 | Segment | Meaning |
 |---|---|
+| `assisted · AI review running (2 min)` | The producer is still working (see [While the AI review runs](#while-the-ai-review-runs)) |
 | `assisted C1 2/3 · H · 0/3 approved` | The cursor is on stop 2 of 3 of chunk C1, which has high risk (`H`, `M`, `L`, or `?` when the file gives none); 0 of 3 chunks are approved |
 | `assisted · not in a chunk · 0/3 approved` | The cursor is not on a stop of the tour |
 | `assisted — 1/6 · ? · 0/3 approved` | The cursor is in the implicit "Not in any chunk" chunk, shown as `—` |
@@ -86,24 +114,37 @@ The header carries a status segment while a file path is set:
 
 A chunk counts as approved when all of its anchored hunks are reviewed in this session.
 
-Nothing is shown when you did not pass `--assisted`.
+Nothing is shown while there is no file. `:assisted` then answers
+`no assisted review for this diff yet · ask your coding agent for one`.
+
+### While the AI review runs
+
+A producer can write the file before its AI review has finished, with the top-level field `"status": "pending"`. The
+status segment then reads `assisted · AI review running (2 min)`, counted from `producer.created_at` (or the file's
+modification time), and the Overview panel shows what the file already holds, typically the task, summary, claims and
+walkthrough from the agent that made the change, with a row `AI review running · started 14:02`. When the final file
+replaces it, the message is `assisted review: AI review finished · 5 chunks`. The tuicr-assisted-trust-calibration
+skill writes the pending file and opens tuicr before it starts the AI review, so you can read the summary and the code
+while it runs.
 
 ### Reloading
 
 tuicr checks the file (modification time and size) on the same cadence as the session watcher
-(`review_watch_interval_ms` in [CONFIG.md](CONFIG.md); `0` turns it off). When it changes, it is re-read. If
-the new content is invalid, for example a half-written file, tuicr keeps the previous one and shows
-`assisted review: reload failed: <error>`; the next valid write loads normally. Producers should write to a temporary file and
-rename it over the file. tuicr never writes the file.
+(`review_watch_interval_ms` in [CONFIG.md](CONFIG.md); `0` turns it off). When it changes, it is re-read. If the new
+content is invalid, for example a half-written file, tuicr keeps the previous one and shows `assisted review: reload
+failed: <error>`; the next valid write loads normally. Producers should write to a temporary file and rename it over
+the file. tuicr never writes the file.
 
-The file is matched to the diff again after every diff reload (`:e`, diff watch) and every reload of the file.
+The file is matched to the diff again whenever the diff changes (`:e`, diff watch, the commit selector, a pull
+request reload) and after every reload of the file.
 Items whose lines changed since the file was made are listed as unanchored (`text changed (stale)`,
 `lines not in diff`, `file not in diff`) rather than drawn on the wrong lines.
 
 ### Errors
 
 A missing file, invalid JSON, an unsupported `assisted_version`, or a schema error never stops tuicr and never changes
-its exit code. The problem shows as the message `assisted review: <error>`, and the status segment reads `assisted error`.
+its exit code. The problem shows as the message `assisted review: <error>`, and the status segment reads `assisted
+error`.
 
 ## The Overview panel
 
@@ -175,9 +216,10 @@ whole file, for a binary or hunk-less file); `>` and `<` put the cursor on its h
 continues from the last stop the tour reached (the bookmark); with no bookmark, it goes to the first stop. `<`
 mirrors this. A hunk that belongs to several chunks counts as its occurrence at or after the bookmark.
 
-There is no wrap-around: at the end the message is `end of tour · N/M chunks approved`, at the start
-`start of tour`. A stop in a file hidden by a filter is skipped with `skipped <path> (hidden by a filter)`.
-While a file is loaded and shown the hint line leads with `> next stop · a approve · ;o overview`; after `:assisted off` the keys and the hint are gone.
+There is no wrap-around: at the end the message is `end of tour · N/M chunks approved`, at the start `start of tour`.
+A stop in a file hidden by a filter is skipped with `skipped <path> (hidden by a filter)`. While a file is loaded and
+shown the hint line leads with `> next stop · a approve · ;o overview`; after `:assisted off` the keys and the hint
+are gone.
 
 ## Chunk headers in the diff
 
@@ -189,12 +231,12 @@ Every hunk that is a stop gets a header block directly above its `@@` line while
 ```
 
 - Line 1 is the chunk id, its title (cut with `…` to fit), the risk letter `H`/`M`/`L`/`?` with who gave it in
-  parentheses (`risk ?` when the file gives none), and the chunk's open finding counts (`▲` attention, `△` review; zero counts and `✓` checked are left out), and this
-  stop's place in the chunk (`1/3`). Colours are a heat scale, red for high, orange for medium, yellow for low, dim
-  for `?`; green is never used for risk. A hunk shared by
-  several chunks names the others: ` · also C3`. The implicit chunk shows `—` and "Not in any chunk".
-- On a chunk's first stop only, up to three rows of its rationale follow, prefixed with their source (`author:` or
-  `AI review:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
+  parentheses (`risk ?` when the file gives none), and the chunk's open finding counts (`▲` attention, `△` review;
+  zero counts and `✓` checked are left out), and this stop's place in the chunk (`1/3`). Colours are a heat scale, red
+  for high, orange for medium, yellow for low, dim for `?`; green is never used for risk. A hunk shared by several
+  chunks names the others: ` · also C3`. The implicit chunk shows `—` and "Not in any chunk".
+- On a chunk's first stop only, up to three rows of its rationale follow, prefixed with their source (`author:` or `AI
+  review:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
   the only signal.
 - A reviewed hunk (collapsed by tuicr) shows only the title row, with `✓` after the dashes.
 - `Enter` on any row of the header block closes every hunk of that chunk, in all its files, when any of them is open,
@@ -212,20 +254,20 @@ Each AI review finding that is anchored to a diff line shows as read-only rows d
   A caller passing a name still sees the fixed greeting.
 ```
 
-- The first row names the level and the source: `▲ AI review flagged · <category> · <title>` (attention),
-  `△ AI review: worth a look · <category> · <title>` (review), `✓ AI review checked · <title>` (checked). The glyph is
+- The first row names the level and the source: `▲ AI review flagged · <category> · <title>` (attention), `△ AI
+  review: worth a look · <category> · <title>` (review), `✓ AI review checked · <title>` (checked). The glyph is
   coloured like the chunk header counts (red, orange, dim); the wording carries the level, so colour is never the only
   signal.
 - Up to three rows follow, indented two spaces: the failure scenario, or the body when there is none, ending in `…` if
   cut. Rows are pre-wrapped to the width, so they never scroll sideways.
 - A finding that is not anchored (file or line not in the diff, or the text changed) shows no rows; it is still listed
-  in the Overview panel. A finding whose line has no row in any hunk shows under the file header. Rows inside a reviewed
-  (collapsed) hunk are hidden with it.
+  in the Overview panel. A finding whose line has no row in any hunk shows under the file header. Rows inside a
+  reviewed (collapsed) hunk are hidden with it.
 - `:assisted findings` hides and shows the rows (default shown); `:assisted off` hides them with everything else.
 - `f` / `F` move to the next / previous anchored finding in diff order, landing like a tour stop (the hunk opens, the
-  cursor goes to the finding's line). No wrap-around: at the ends the message is `last finding` / `first finding`; with
-  no anchored finding, `no findings in the diff`. Like the other assisted-review keys they exist only while a file is loaded
-  and shown.
+  cursor goes to the finding's line). No wrap-around: at the ends the message is `last finding` / `first finding`;
+  with no anchored finding, `no findings in the diff`. Like the other assisted-review keys they exist only while a
+  file is loaded and shown.
 - The rows are read-only and never reach the export.
 - `p` on a finding row, or on the line a finding is anchored to (several: the first), opens the normal comment editor
   where `c` on that line would, pre-filled with `<title> — <failure scenario>` (the body when there is no scenario).
@@ -236,13 +278,33 @@ Each AI review finding that is anchored to a diff line shows as read-only rows d
 
 `a` acts on the current chunk (the chunk of the stop under the cursor, using the same bookmark rule for a hunk shared
 by several chunks). If any of its anchored hunks is unreviewed, all of them are marked reviewed; otherwise all are
-unmarked. These are the same per-hunk reviewed marks `R` sets, saved with the session. When this leaves every hunk of a
-file reviewed, the file itself is marked reviewed too (`Files · n/m`), and unapproving clears it. When the approved chunk is followed by
-an unapproved chunk with stops, the cursor moves to it, exactly as `Enter` on that chunk in the Overview panel does: its
-first unreviewed stop, with the tour bookmark set. The tour does not wrap, so with no unapproved chunk after it the
-cursor stays. Unapproving never moves the cursor. The message names the result: `approved C1 · now at C2`,
-`approved C3 · C1 still open (<)`, `approved C3 · tour complete` or `unapproved C1`. Off a stop it shows
-`not in a chunk`.
+unmarked. These are the same per-hunk reviewed marks `R` sets, saved with the session. When this leaves every hunk of
+a file reviewed, the file itself is marked reviewed too (`Files · n/m`), and unapproving clears it. When the approved
+chunk is followed by an unapproved chunk with stops, the cursor moves to it, exactly as `Enter` on that chunk in the
+Overview panel does: its first unreviewed stop, with the tour bookmark set. The tour does not wrap, so with no
+unapproved chunk after it the cursor stays. Unapproving never moves the cursor. The message names the result:
+`approved C1 · now at C2`, `approved C3 · C1 still open (<)`, `approved C3 · tour complete` or `unapproved C1`. Off a
+stop it shows `not in a chunk`.
+
+## Re-review rounds
+
+After you export your comments, the agent fixes them and you review again. Ask the agent for the assisted review
+again: the skill compares the new diff with the one it assessed last time, hunk by hunk and by content, and writes
+round 2 to the same path.
+
+- Chunks whose hunks did not change carry over with their risk and findings, at their new line numbers. tuicr keeps
+  your reviewed marks on unchanged hunks by itself (they are keyed by content), so approved chunks stay approved.
+- Changed and new hunks get a new AI review that looks only at them, with the previous assessment of their chunks and
+  the old and new text of each changed hunk. Until it finishes, they are listed under "Not in any chunk".
+- The agent's replies to your numbered comments (for example `#3: added the missing test`) are the claims of the
+  round. The AI review checks each reply against the change; a contradicted reply is flagged like any contradicted
+  claim.
+
+From round 2 on, tuicr shows `round 2 · 2 changed · 1 new · 3 unchanged` under the Overview title, `changed` or `new`
+after the chunk id in the Tour, and ` · changed since round 1` or ` · new in round 2` on the chunk headers in the
+diff. A finding the fix resolved reads `✓ resolved since round 1 · <title>`; it is not counted, and `f` / `F` skip it.
+`>` from a fresh start goes to the first stop you have not reviewed. When the base of the change moved (a rebase, or a
+new `HEAD` under uncommitted changes), the skill starts again at round 1.
 
 ## Format, version 1
 
@@ -252,6 +314,9 @@ One UTF-8 JSON object. Unknown fields are ignored.
 |---|---|---|
 | `assisted_version` | yes | Must be `1` |
 | `producer` | no | `name`, `model`, `created_at`, `duration_s` of whatever made the file |
+| `status` | no | `"pending"` while the producer is still working; absent when the file is complete |
+| `round` | no | The re-review round, `1` when absent (see [Re-review rounds](#re-review-rounds)) |
+| `target` | no | What the file assessed: `vcs`, `scope` (`worktree`, `range`, `pr`), `base` (full SHA of the old side) |
 | `task` | no | The request the change was made for |
 | `summary` | no | At most three sentences |
 | `walkthrough` | no | Longer plain-text explanation |
@@ -260,9 +325,10 @@ One UTF-8 JSON object. Unknown fields are ignored.
 | `chunks[].id`, `title` | yes | Unique id; one-line title |
 | `chunks[].rationale` | no | Why the chunk matters |
 | `chunks[].risk` | no | `level` (`high`, `medium`, `low`), `source` (`judge`, `author`, `heuristic`, `human`), `reasons` |
+| `chunks[].delta` | no | From round 2: `unchanged`, `changed` or `new` since the previous round |
 | `chunks[].ranges` | yes (at least one) | `file`, optional `side` (`new` default, or `old`), `start`, `end`, `anchor_text`; no `start`/`end` means the whole file |
 | `files` | no | Per-file `path`, `examined`, `facts`, `risk` |
-| `findings` | no | Judge findings: `id`, `level` (`attention`, `review`, `checked`), `category`, `title`, `body`, `failure_scenario`, `file`, `line`, `anchor_text` |
+| `findings` | no | Judge findings: `id`, `level` (`attention`, `review`, `checked`), `category`, `title`, `body`, `failure_scenario`, `file`, `line`, `anchor_text`, `status` (`open` by default, `resolved` when fixed since the previous round) |
 
 `file` is the path tuicr displays: the new path for a rename, the old path for a deletion. `anchor_text` is the
 exact text of line `start` on that side (compared after trimming whitespace); when it differs from the diff, the
@@ -288,11 +354,11 @@ range is stale.
 
 ## What you can rely on
 
-- **It never hides code.** Assisted review changes order and emphasis, never visibility. Changes no chunk covers are kept
-  and form an explicit last stop, "Not in any chunk". `:assisted off` returns the plain diff.
+- **It never hides code.** Assisted review changes order and emphasis, never visibility. Changes no chunk covers are
+  kept and form an explicit last stop, "Not in any chunk". `:assisted off` returns the plain diff.
 - **Unknown risk shows `?`.** A missing risk is not low risk; tuicr never fills it in.
-- **Reasons and sources travel with levels.** Each level says who gave it (`AI review`, `author`, `heuristic`,
-  `you`; the file format spells the first `judge`).
+- **Reasons and sources travel with levels.** Each level says who gave it (`AI review`, `author`, `heuristic`, `you`;
+  the file format spells the first `judge`).
 - **AI review text is a model's opinion, not a verdict.** Findings say a reviewer flagged something or checked it;
   they never mean the code is safe, verified, or approved. Only you decide, and AI review output reaches your export
   only if you turn it into your own comment.

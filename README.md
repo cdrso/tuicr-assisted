@@ -144,9 +144,16 @@ coding agent you already use (Claude Code, Codex, OpenCode), and any other tool 
 
 All terms: [docs/ASSISTED-REVIEW.md](docs/ASSISTED-REVIEW.md#terms).
 
+Ask your coding agent for an assisted review after it finished a change ("assisted review", "assisted review of
+main..HEAD", "assisted review of PR 125"). The skill opens tuicr in a tmux split, or prints the command to run:
+
 ```bash
-tuicr -w --assisted assisted.json     # any target works: -r main..HEAD, pr 125, ...
+tuicr -w             # uncommitted changes; also -r main..HEAD, -r <commit>, pr 125
 ```
+
+tuicr finds the file by itself in the repository's git directory, so there is no path to pass. It opens before the AI
+review has finished: the status bar shows `AI review running` until the assessment arrives, and you can read the
+summary and the code meanwhile.
 
 1. The Overview panel opens first. It shows the task, a summary, what the AI review did not check, each chunk with its
    risk and progress, the findings, and the claims made by the agent that wrote the change.
@@ -156,6 +163,9 @@ tuicr -w --assisted assisted.json     # any target works: -r main..HEAD, pr 125,
    moves to the next unapproved chunk.
 4. `>` and `<` move between stops. Hunks that no chunk covers form the last stop, so every change is still shown.
 5. `<leader>o` reopens the panel. `:wq` saves; the exported review contains only your own comments.
+6. After the agent fixes your comments, ask for the assisted review again. Round 2 keeps the chunks that did not
+   change, with your approvals, and the AI review looks only at what changed and checks the agent's replies to your
+   comments.
 
 Risk is `H`, `M` or `L` (red, orange, yellow), or `?` when it was not assessed. Findings are marked `▲` (likely a
 problem), `△` (worth a look) or `✓` (checked). Both come from the AI review and are opinions, not verdicts.
@@ -170,7 +180,8 @@ problem), `△` (worth a look) or `✓` (checked). Both come from the AI review 
 | `?` in the Overview panel, `:assisted help` | Explain how assisted review works |
 | `<leader>o` | Open or close the Overview panel |
 | `:assisted findings` | Hide or show the finding rows in the diff |
-| `:assisted load <path>`, `:assisted reload` | Load a file, or re-read it now (tuicr also reloads it when the file changes) |
+| `:assisted path` | Show where tuicr looks for the file |
+| `:assisted load <path>`, `:assisted reload` | Load a file from elsewhere, or re-read it now (tuicr also reloads it when the file changes) |
 | `:assisted off`, `:assisted on` | Hide or show assisted review; `off` returns the plain diff and disables these keys |
 
 ## Essential keys

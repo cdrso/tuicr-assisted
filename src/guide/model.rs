@@ -66,6 +66,31 @@ pub enum CheckResult {
     NotRun,
 }
 
+/// Top-level `status`: the producer is still working (docs/ASSISTED-REVIEW.md). Absent means final.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GuideStatus {
+    Pending,
+}
+
+/// `chunks[].delta`: how a chunk changed since the previous round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delta {
+    Unchanged,
+    Changed,
+    New,
+}
+
+/// `findings[].status`: `open` unless the producer marks it resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FindingStatus {
+    #[default]
+    Open,
+    Resolved,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Risk {
     pub level: Level,
@@ -140,6 +165,8 @@ pub struct Chunk {
     pub depends_on: Vec<String>,
     #[serde(default)]
     pub ranges: Vec<Range>,
+    #[serde(default)]
+    pub delta: Option<Delta>,
 }
 
 fn default_true() -> bool {
@@ -180,11 +207,17 @@ pub struct Finding {
     pub chunk: Option<String>,
     #[serde(default)]
     pub source: Option<Source>,
+    #[serde(default)]
+    pub status: FindingStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Guide {
     pub assisted_version: u32,
+    #[serde(default)]
+    pub status: Option<GuideStatus>,
+    #[serde(default)]
+    pub round: Option<u32>,
     #[serde(default)]
     pub producer: Option<Producer>,
     #[serde(default)]
@@ -265,6 +298,13 @@ pub fn parse_guide(json: &str) -> Result<ParsedGuide, GuideError> {
             ));
         }
         None => return err("assisted_version is required and must be a number".to_string()),
+    }
+    match value.get("round") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(v)
+            if v.as_u64()
+                .is_some_and(|n| (1..=u64::from(u32::MAX)).contains(&n)) => {}
+        Some(v) => return err(format!("round must be a whole number, 1 or more (got {v})")),
     }
     let mut guide: Guide = serde_json::from_value(value).map_err(|e| GuideError(e.to_string()))?;
     let mut warnings = Vec::new();
@@ -495,6 +535,65 @@ mod tests {
             "{:?}",
             p.warnings
         );
+    }
+
+    #[test]
+    fn status_defaults_to_final_and_accepts_pending() {
+        let p = ok(r#"{"assisted_version":1,"chunks":[]}"#);
+        assert_eq!(p.guide.status, None);
+        assert_eq!(p.guide.round, None);
+        let p = ok(r#"{"assisted_version":1,"status":"pending","chunks":[]}"#);
+        assert_eq!(p.guide.status, Some(GuideStatus::Pending));
+    }
+
+    #[test]
+    fn rejects_unknown_status() {
+        let m = bad(r#"{"assisted_version":1,"status":"done","chunks":[]}"#);
+        assert!(m.contains("done"), "{m}");
+    }
+
+    #[test]
+    fn round_is_one_or_more() {
+        let p = ok(r#"{"assisted_version":1,"round":3,"chunks":[]}"#);
+        assert_eq!(p.guide.round, Some(3));
+        let m = bad(r#"{"assisted_version":1,"round":0,"chunks":[]}"#);
+        assert!(m.contains("round"), "{m}");
+        let m = bad(r#"{"assisted_version":1,"round":-1,"chunks":[]}"#);
+        assert!(m.contains("-1") || m.contains("round"), "{m}");
+        let m = bad(r#"{"assisted_version":1,"round":"2","chunks":[]}"#);
+        assert!(m.contains("round") || m.contains("integer"), "{m}");
+    }
+
+    #[test]
+    fn chunk_delta_accepts_the_three_values() {
+        for (word, want) in [
+            ("unchanged", Delta::Unchanged),
+            ("changed", Delta::Changed),
+            ("new", Delta::New),
+        ] {
+            let p = ok(&format!(
+                r#"{{"assisted_version":1,"chunks":[{{"id":"C1","title":"t","delta":"{word}","ranges":[{{"file":"a"}}]}}]}}"#
+            ));
+            assert_eq!(p.guide.chunks[0].delta, Some(want));
+        }
+        let p = ok(&one_chunk(r#"{"file":"a"}"#));
+        assert_eq!(p.guide.chunks[0].delta, None);
+        let m = bad(
+            r#"{"assisted_version":1,"chunks":[{"id":"C1","title":"t","delta":"moved","ranges":[{"file":"a"}]}]}"#,
+        );
+        assert!(m.contains("moved"), "{m}");
+    }
+
+    #[test]
+    fn finding_status_defaults_to_open() {
+        let p = ok(r#"{"assisted_version":1,"chunks":[],"findings":[
+            {"id":"F1","level":"attention","title":"t","file":"a","line":1},
+            {"id":"F2","level":"review","title":"t","file":"a","line":2,"status":"resolved"}]}"#);
+        assert_eq!(p.guide.findings[0].status, FindingStatus::Open);
+        assert_eq!(p.guide.findings[1].status, FindingStatus::Resolved);
+        let m = bad(r#"{"assisted_version":1,"chunks":[],"findings":[
+            {"id":"F1","level":"attention","title":"t","file":"a","line":1,"status":"fixed"}]}"#);
+        assert!(m.contains("fixed"), "{m}");
     }
 
     const FORMAT_EXAMPLE: &str = r#"{

@@ -94,6 +94,7 @@ pub fn guide_help_lines() -> Vec<Line<'static>> {
         Line::from("  ;o         Open / close the Overview panel (j/k, Enter, > tour, Esc)"),
         Line::from("  p          Copy the finding at the cursor into a comment"),
         Line::from("  :assisted findings  Hide / show the finding rows under their lines"),
+        Line::from("  :assisted path      Show the file tuicr watches for this review"),
         Line::from("  ? in the Overview panel, :assisted help   how assisted review works"),
         Line::from(""),
     ]

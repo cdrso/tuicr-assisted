@@ -2302,6 +2302,7 @@ mod file_picker;
 mod gaps;
 mod generated;
 mod guide; // guide:
+mod guide_location; // guide:
 pub use guide::{HELP_HEADINGS, PanelRow, PanelSection, PanelTarget}; // guide:
 mod init;
 mod modes;

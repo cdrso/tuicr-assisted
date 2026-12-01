@@ -94,6 +94,8 @@ impl App {
         // missed call site would desynchronize the annotations from the
         // render. Repeat calls over an unchanged file set do no work.
         self.detect_generated_files();
+        // guide: re-anchor on a changed diff and follow the review target, before the walk below uses either.
+        self.guide_sync_with_diff();
 
         self.line_annotations.clear();
         self.colored_hunks.clear();

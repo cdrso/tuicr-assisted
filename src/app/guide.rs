@@ -94,8 +94,15 @@ pub struct GuideState {
     /// `:assisted findings` toggles the finding rows under their diff lines (default shown).
     pub findings_visible: bool,
     /// (mtime, len) of the guide file at the last read attempt; `None` when it could not be read.
-    stamp: Option<(SystemTime, u64)>,
+    pub(in crate::app) stamp: Option<(SystemTime, u64)>,
     last_poll: Option<Instant>,
+    /// `--assisted PATH` or `:assisted load PATH` was used: the location is not consulted for the rest of the
+    /// session. // guide:
+    pub(in crate::app) explicit: bool,
+    /// The location computed for the current review target (`guide_location.rs`); `None` before the first look.
+    pub(in crate::app) location: Option<super::guide_location::GuideLocation>,
+    /// Fingerprint of `diff_files` that `loaded.anchored` was computed against.
+    pub(in crate::app) anchored_for: Option<u64>,
 }
 
 impl Default for GuideState {
@@ -116,6 +123,9 @@ impl Default for GuideState {
             findings_visible: true,
             stamp: None,
             last_poll: None,
+            explicit: false,
+            location: None,
+            anchored_for: None,
         }
     }
 }
@@ -443,11 +453,18 @@ impl App {
     /// Set the guide path and read it. Any problem leaves tuicr running without a guide and shows
     /// `guide: <error>`; never a non-zero exit.
     pub fn load_guide(&mut self, path: PathBuf) {
+        self.load_guide_from(path, true);
+    }
+
+    /// `explicit`: the path came from `--assisted` or `:assisted load`, so it replaces the location for the rest
+    /// of the session. The location's own file loads with `explicit` false.
+    pub(in crate::app) fn load_guide_from(&mut self, path: PathBuf, explicit: bool) {
         let stamp = file_stamp(&path);
         match read_guide(&path) {
             Ok(parsed) => {
                 self.guide.stamp = stamp;
                 self.guide.path = Some(path);
+                self.guide.explicit |= explicit;
                 self.guide.error = None;
                 self.install_guide(parsed);
                 self.warn_about_guide_warnings();
@@ -465,6 +482,7 @@ impl App {
                 if self.guide.loaded.is_none() {
                     self.guide.stamp = stamp;
                     self.guide.path = Some(path);
+                    self.guide.explicit |= explicit;
                 }
                 self.set_warning(format!("assisted review: {e}"));
                 self.guide.error = Some(e);
@@ -475,16 +493,45 @@ impl App {
     /// Re-read the guide file. A failure keeps the previous guide.
     pub fn reload_guide(&mut self) {
         let Some(path) = self.guide.path.clone() else {
-            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
+            self.guide_none_notice();
             return;
         };
+        // Nothing loaded from the location yet: a file that has appeared loads like the first one.
+        if self.guide_none() {
+            if file_stamp(&path).is_some() {
+                self.load_guide_from(path, false);
+            } else {
+                self.guide_none_notice();
+            }
+            return;
+        }
         self.guide.stamp = file_stamp(&path);
         match read_guide(&path) {
             Ok(parsed) => {
+                let was_pending = self.guide_pending();
+                let first_load = self.guide.loaded.is_none();
                 self.guide.error = None;
                 self.install_guide(parsed);
+                if first_load && !self.guide.panel_seen {
+                    self.guide.panel_seen = true;
+                    if self.input_mode == InputMode::Normal {
+                        self.open_guide_panel();
+                    }
+                }
                 if !self.warn_about_guide_warnings() {
-                    self.set_message("assisted review: reloaded");
+                    if was_pending && !self.guide_pending() {
+                        let n = self
+                            .guide
+                            .loaded
+                            .as_ref()
+                            .map_or(0, |l| l.guide.chunks.len());
+                        self.set_message(format!(
+                            "assisted review: AI review finished \u{b7} {n} chunk{}",
+                            if n == 1 { "" } else { "s" }
+                        ));
+                    } else {
+                        self.set_message("assisted review: reloaded");
+                    }
                 }
             }
             Err(e) => {
@@ -511,6 +558,7 @@ impl App {
 
     fn install_guide(&mut self, parsed: crate::guide::ParsedGuide) {
         let anchored = anchor(&parsed.guide, &self.diff_files);
+        self.guide.anchored_for = Some(super::guide_location::diff_fingerprint(&self.diff_files));
         self.guide.tour_pos = None;
         self.guide.loaded = Some(LoadedGuide {
             guide: parsed.guide,
@@ -534,15 +582,19 @@ impl App {
         if !self.guide_file_changed() {
             return false;
         }
+        if let Some(path) = self.guide.path.clone()
+            && self.guide_none()
+        {
+            // The location's file appeared (or came back after the target changed).
+            self.load_guide_from(path, false);
+            return true;
+        }
         self.reload_guide();
         true
     }
 
     /// Timer-driven check on the `review_watch_interval_ms` cadence (disabled with it).
     pub fn poll_guide_changes(&mut self) -> bool {
-        if self.guide.path.is_none() {
-            return false;
-        }
         let Some(interval) = self.review_watch_interval else {
             return false;
         };
@@ -550,7 +602,87 @@ impl App {
             return false;
         }
         self.guide.last_poll = Some(Instant::now());
-        self.reload_guide_if_changed()
+        let mut changed = false;
+        if self.refresh_guide_location() {
+            self.rebuild_annotations();
+            changed = true;
+        }
+        if self.guide.path.is_none() {
+            return changed;
+        }
+        self.reload_guide_if_changed() || changed
+    }
+
+    /// Nothing is loaded and no file was ever read or failed: the state of an unwritten location.
+    pub(crate) fn guide_none(&self) -> bool {
+        self.guide.loaded.is_none() && self.guide.error.is_none()
+    }
+
+    /// The producer is still working: the file says `"status": "pending"`.
+    pub fn guide_pending(&self) -> bool {
+        self.guide
+            .loaded
+            .as_ref()
+            .is_some_and(|l| l.guide.status == Some(crate::guide::model::GuideStatus::Pending))
+    }
+
+    /// `:assisted` and friends with nothing loaded. With a location to watch, the next step is the agent's.
+    fn guide_none_notice(&mut self) {
+        let waiting = self.guide.error.is_none()
+            && !self.guide.explicit
+            && self
+                .guide
+                .location
+                .as_ref()
+                .is_some_and(|l| l.path.is_some());
+        if waiting {
+            self.set_message(
+                "no assisted review for this diff yet \u{b7} ask your coding agent for one",
+            );
+        } else {
+            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
+        }
+    }
+
+    /// When the producer started, as a time: `producer.created_at`, else the file's modification time.
+    fn guide_started_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        let created = self
+            .guide
+            .loaded
+            .as_ref()
+            .and_then(|l| l.guide.producer.as_ref())
+            .and_then(|p| p.created_at.as_deref())
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.with_timezone(&chrono::Utc));
+        created.or_else(|| {
+            self.guide
+                .stamp
+                .map(|(mtime, _)| chrono::DateTime::<chrono::Utc>::from(mtime))
+        })
+    }
+
+    /// Header segment while the producer is working: `assisted · AI review running (3 min)`.
+    pub(crate) fn guide_pending_status(&self, now: chrono::DateTime<chrono::Utc>) -> String {
+        match self.guide_started_at() {
+            Some(start) => {
+                let minutes = (now - start).num_minutes();
+                let age = if minutes < 1 {
+                    "<1 min".to_string()
+                } else {
+                    format!("{minutes} min")
+                };
+                format!("assisted \u{b7} AI review running ({age})")
+            }
+            None => "assisted \u{b7} AI review running".to_string(),
+        }
+    }
+
+    /// `AI review running · started HH:MM` for the Overview (UTC, like the title's time).
+    fn guide_pending_row(&self) -> String {
+        match self.guide_started_at() {
+            Some(start) => format!("AI review running \u{b7} started {}", start.format("%H:%M")),
+            None => "AI review running".to_string(),
+        }
     }
 
     /// Re-anchor the loaded guide against `diff_files` (after a diff reload).
@@ -1359,6 +1491,10 @@ impl App {
             ("load", path) if !path.is_empty() => self.load_guide(PathBuf::from(path)),
             ("load", _) => self.set_warning("usage: :assisted load <path>"),
             ("reload", "") => self.reload_guide(),
+            ("path", "") => match self.guide.path.clone() {
+                Some(path) => self.set_message(format!("assisted review: {}", path.display())),
+                None => self.set_message("no assisted-review location (not a git repository)"),
+            },
             ("off", "") => self.set_guide_decorations(false),
             ("on", "") => self.set_guide_decorations(true),
             ("findings", "") => self.toggle_guide_findings(),
@@ -1377,8 +1513,8 @@ impl App {
 
     /// `:assisted findings`: hide or show the finding rows under their diff lines.
     fn toggle_guide_findings(&mut self) {
-        if self.guide.path.is_none() {
-            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
+        if self.guide_none() {
+            self.guide_none_notice();
             return;
         }
         self.guide.findings_visible = !self.guide.findings_visible;
@@ -1391,8 +1527,8 @@ impl App {
     }
 
     fn set_guide_decorations(&mut self, on: bool) {
-        if self.guide.path.is_none() {
-            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
+        if self.guide_none() {
+            self.guide_none_notice();
             return;
         }
         self.guide.decorations = on;
@@ -1403,12 +1539,18 @@ impl App {
     /// `guide off`, `guide error`; `None` without a guide path. `· N unanchored` is appended when needed.
     pub fn guide_status_text(&self) -> Option<String> {
         self.guide.path.as_ref()?;
+        if self.guide_none() {
+            return None; // the location has no file yet: nothing to show
+        }
         if !self.guide.decorations {
             return Some("assisted off".to_string());
         }
         let Some(loaded) = &self.guide.loaded else {
             return Some("assisted error".to_string());
         };
+        if self.guide_pending() {
+            return Some(self.guide_pending_status(chrono::Utc::now()));
+        }
         let (approved, total) = self.guide_approved_counts();
         let tour = self.guide_tour();
         let mut text = match self.guide_current_stop(&tour, true) {
@@ -1664,7 +1806,7 @@ impl App {
         if self.input_mode == InputMode::Guide {
             self.close_guide_panel();
         } else if !self.guide_loaded() {
-            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
+            self.guide_none_notice();
         } else if self.input_mode == InputMode::Normal {
             self.open_guide_panel();
         }
@@ -1987,6 +2129,9 @@ impl App {
         }
         if help_open {
             plain(&mut rows, String::new());
+        }
+        if self.guide_pending() {
+            plain(&mut rows, self.guide_pending_row());
         }
         if let Some(task) = g.task.as_deref().filter(|t| !t.trim().is_empty()) {
             block(&mut rows, "Task", task);
