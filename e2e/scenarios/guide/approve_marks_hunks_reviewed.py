@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# `a` approves the current guide chunk: every anchored hunk of C1 (two files) is marked reviewed, the cursor stays,
+# `a` approves the current chunk: every anchored hunk of C1 (two files) is marked reviewed, the cursor stays,
 # and the message names the next chunk. The reviewed hunks reach the saved session.
 import json
 import os
@@ -8,9 +8,9 @@ from pathlib import Path
 from e2e import Scenario, scenario
 
 
-def write_guide(path: Path, chunks: list[dict]) -> None:
+def write_assisted(path: Path, chunks: list[dict]) -> None:
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"guide_version": 1, "chunks": chunks}))
+    tmp.write_text(json.dumps({"assisted_version": 1, "chunks": chunks}))
     os.replace(tmp, path)
 
 
@@ -32,16 +32,16 @@ C2 = {
 @scenario
 def main(s: Scenario) -> None:
     s.dir.mkdir(parents=True, exist_ok=True)
-    path = s.dir / "guide.json"
-    write_guide(path, [C1, C2])
-    tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
-    tui.wait_for("guide · not in a chunk")
-    tui.keys("Escape").wait_gone("model opinions")  # the Guide panel opens on load (T7)
-    tui.keys(">").wait_for("guide C1 1/2")
+    path = s.dir / "assisted.json"
+    write_assisted(path, [C1, C2])
+    tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
+    tui.wait_for("assisted · not in a chunk")
+    tui.keys("Escape").wait_gone("model opinions")  # the Overview panel opens on load (T7)
+    tui.keys(">").wait_for("assisted C1 1/2")
     tui.keys("a")
     tui.wait_for("approved C1 · > for C2")
     tui.wait_for("Files · 2/8")
-    tui.wait_for("guide C1 1/2")  # the cursor did not move
+    tui.wait_for("assisted C1 1/2")  # the cursor did not move
     tui.type(":w").keys("Enter").wait_for("Session saved|Saved")
     files = s.session().get("files") or {}
     for name in ("src/main.rs", "README.md"):

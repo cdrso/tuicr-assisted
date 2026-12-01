@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Producer tooling for tuicr review guides (format: docs/GUIDE.md): facts, numbered-diff, check, show, merge.
+"""Producer tooling for tuicr assisted-review files (format: docs/ASSISTED-REVIEW.md): facts, numbered-diff, check, show,
+merge.
 
-Python stdlib only; run as `python3 -I skills/tuicr-guide/guide.py <command>`. Git only. Paths and statuses come from
-`git diff --name-status -z -M`; patch text is used only for hunk line numbers (AGENTS.md invariant 1).
+Python stdlib only; run as `python3 -I skills/tuicr-assisted-trust-calibration/assisted.py <command>`. Git only. Paths and
+statuses come from `git diff --name-status -z -M`; patch text is used only for hunk line numbers (AGENTS.md invariant 1).
 """
 
 from __future__ import annotations
@@ -351,14 +352,14 @@ class Validator:
         if reasons:
             self.strlist(o, "reasons", w)
 
-    def guide(self, g):
-        o = self.obj(g, "$", {"guide_version", "producer", "target", "task", "summary", "walkthrough", "walkthrough_source",
+    def assisted(self, g):
+        o = self.obj(g, "$", {"assisted_version", "producer", "target", "task", "summary", "walkthrough", "walkthrough_source",
                             "claims", "touches", "checks", "judge_limits", "chunks", "files", "findings"},
-                     ("guide_version", "chunks"))
+                     ("assisted_version", "chunks"))
         if o is None:
             return
-        if "guide_version" in o and o["guide_version"] != 1:
-            self.r.err("guide_version", "must be 1")
+        if "assisted_version" in o and o["assisted_version"] != 1:
+            self.r.err("assisted_version", "must be 1")
         for k in ("task", "summary", "walkthrough"):
             self.typed(o, k, "$", str, "a string")
         self.typed(o, "walkthrough_source", "$", str, "a string", WSRC)
@@ -537,7 +538,7 @@ def anchor_item(item, where, files, rep, fix, kind):
     return f
 
 
-def anchor_guide(g, files, rep, fix):
+def anchor_assisted(g, files, rep, fix):
     by = {f.path: f for f in files}
     shared = {}
     for ci, c in enumerate(g.get("chunks") if isinstance(g.get("chunks"), list) else []):
@@ -567,7 +568,7 @@ def anchor_guide(g, files, rep, fix):
 
 def atomic_write(path, text):
     d = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".guide-", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".assisted-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
@@ -584,21 +585,21 @@ def cmd_check(args):
     if args.fix and not (args.w or args.r):
         raise Fail("--fix needs a target (--repo R with -w or -r A..B)")
     try:
-        with open(args.guide, encoding="utf-8") as fh:
+        with open(args.file, encoding="utf-8") as fh:
             g = json.load(fh)
     except (OSError, ValueError) as e:
-        rep.err("$", f"cannot read guide: {e}")
+        rep.err("$", f"cannot read assisted-review file: {e}")
         print(json.dumps(rep.out(), indent=2, ensure_ascii=False))
         return 1
-    Validator(rep).guide(g)
+    Validator(rep).assisted(g)
     walk_text(g, "$", rep)
     if args.w or args.r:
         if not args.repo:
             raise Fail("a target needs --repo")
         fixed = []
-        anchor_guide(g, load_diff(args.repo, target_from(args)), rep, fixed if args.fix else None)
+        anchor_assisted(g, load_diff(args.repo, target_from(args)), rep, fixed if args.fix else None)
         if fixed:
-            atomic_write(args.guide, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+            atomic_write(args.file, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps(rep.out(), indent=2, ensure_ascii=False))
     return 1 if rep.errors else 0
 
@@ -623,9 +624,9 @@ def loc(file, side, a, b=None):
 
 
 def cmd_show(args):
-    with open(args.guide, encoding="utf-8") as fh:
+    with open(args.file, encoding="utf-8") as fh:
         g = json.load(fh)
-    L = ["Review guide · model opinions, not verdicts (AI review output is a model's opinion; you decide)"]
+    L = ["Assisted review · model opinions, not verdicts (AI review output is a model's opinion; you decide)"]
     p = g.get("producer")
     if isinstance(p, dict):
         L.append("Produced by " + " · ".join(src(str(p[k])) if k == "name" else str(p[k]) for k in ("name", "model", "created_at") if p.get(k)))
@@ -700,7 +701,7 @@ def fact_strings(f):
 def cmd_merge(args):
     judge, facts_ = load_json(args.judge, "judge output"), load_json(args.facts, "facts")
     author = load_json(args.author, "author notes") if args.author else {}
-    g = {"guide_version": 1, "target": {"vcs": "git", "scope": args.scope}}
+    g = {"assisted_version": 1, "target": {"vcs": "git", "scope": args.scope}}
     for k in ("task", "summary", "claims"):
         if k in author:
             g[k] = author[k]
@@ -718,7 +719,7 @@ def cmd_merge(args):
         files.setdefault(f["path"], {"path": f["path"], "examined": False})["facts"] = fact_strings(f)
     g["files"] = list(files.values())
     g["producer"] = {
-        "name": "tuicr-guide",
+        "name": "tuicr-assisted-trust-calibration",
         "model": args.model,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "duration_s": max(0, int(time.time()) - args.started),
@@ -738,18 +739,18 @@ def add_target(p, required):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="guide.py", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="assisted.py", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("facts", "numbered-diff"):
         p = sub.add_parser(name)
         p.add_argument("--repo", required=True)
         add_target(p, True)
     p = sub.add_parser("check")
-    p.add_argument("guide")
+    p.add_argument("file")
     p.add_argument("--repo")
     add_target(p, False)
     p.add_argument("--fix", action="store_true")
-    sub.add_parser("show").add_argument("guide")
+    sub.add_parser("show").add_argument("file")
     p = sub.add_parser("merge")
     p.add_argument("--judge", required=True)
     p.add_argument("--facts", required=True)
@@ -773,7 +774,7 @@ def main(argv=None):
             sys.stdout.write(numbered_diff(load_diff(args.repo, files_target)))
         return 0
     except Fail as e:
-        print(f"guide.py: {e}", file=sys.stderr)
+        print(f"assisted.py: {e}", file=sys.stderr)
         return 2
     except BrokenPipeError:
         return 0

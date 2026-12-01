@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The guide file is re-read when it changes; a half-written file keeps the previous guide and says so.
+# The assisted-review file is re-read when it changes; a half-written file keeps the previous one and says so.
 import json
 import os
 from pathlib import Path
@@ -24,23 +24,23 @@ def replace(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def guide(chunks: list[dict]) -> str:
-    return json.dumps({"guide_version": 1, "chunks": chunks})
+def assisted(chunks: list[dict]) -> str:
+    return json.dumps({"assisted_version": 1, "chunks": chunks})
 
 
 @scenario
 def main(s: Scenario) -> None:
     s.dir.mkdir(parents=True, exist_ok=True)
-    path = s.dir / "guide.json"
-    replace(path, guide([MAIN]))
-    tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
+    path = s.dir / "assisted.json"
+    replace(path, assisted([MAIN]))
+    tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
     tui.wait_for("not in a chunk · 0/2 approved")
-    replace(path, guide([MAIN, README]))
+    replace(path, assisted([MAIN, README]))
     tui.wait_for("not in a chunk · 0/3 approved", 15)
-    replace(path, guide([MAIN, README])[:30])
+    replace(path, assisted([MAIN, README])[:30])
     tui.wait_for("reload failed", 15)
     tui.expect("not in a chunk · 0/3 approved")
-    replace(path, guide([README]))
+    replace(path, assisted([README]))
     tui.wait_for("not in a chunk · 0/2 approved", 15)
-    tui.keys("Escape").wait_gone("model opinions")  # the Guide panel opens on load (T7)
+    tui.keys("Escape").wait_gone("model opinions")  # the Overview panel opens on load (T7)
     tui.quit()

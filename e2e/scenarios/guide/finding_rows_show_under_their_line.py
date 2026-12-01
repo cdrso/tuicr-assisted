@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# An AI review finding shows as read-only rows directly under the diff line it points at; `:guide findings`
+# An AI review finding shows as read-only rows directly under the diff line it points at; `:assisted findings`
 # hides and shows them, and `f` moves the cursor to the finding's line.
 import json
 import os
@@ -8,9 +8,9 @@ from pathlib import Path
 from e2e import Scenario, scenario
 
 
-def write_guide(path: Path, chunks: list[dict], findings: list[dict]) -> None:
+def write_assisted(path: Path, chunks: list[dict], findings: list[dict]) -> None:
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"guide_version": 1, "chunks": chunks, "findings": findings}))
+    tmp.write_text(json.dumps({"assisted_version": 1, "chunks": chunks, "findings": findings}))
     os.replace(tmp, path)
 
 
@@ -38,17 +38,17 @@ F1 = {
 @scenario
 def main(s: Scenario) -> None:
     s.dir.mkdir(parents=True, exist_ok=True)
-    path = s.dir / "guide.json"
-    write_guide(path, [C1], [F1])
-    tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
-    tui.wait_for("guide · not in a chunk")
+    path = s.dir / "assisted.json"
+    write_assisted(path, [C1], [F1])
+    tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
+    tui.wait_for("assisted · not in a chunk")
     tui.keys("Escape").wait_gone("model opinions")
-    tui.keys(">").wait_for("guide C1 1/1")  # src/main.rs is below the fold until the tour reaches it
+    tui.keys(">").wait_for("assisted C1 1/1")  # src/main.rs is below the fold until the tour reaches it
     tui.wait_for("▲ AI review flagged")
     tui.wait_for("bug · Greeting drops the name")
-    tui.type(":guide findings").keys("Enter")
+    tui.type(":assisted findings").keys("Enter")
     tui.wait_gone("AI review flagged")
-    tui.type(":guide findings").keys("Enter")
+    tui.type(":assisted findings").keys("Enter")
     tui.wait_for("▲ AI review flagged")
     tui.keys("f")
     tui.wait_for(r"▶ +2 .*println!")

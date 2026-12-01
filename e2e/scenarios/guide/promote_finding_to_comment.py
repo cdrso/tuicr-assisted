@@ -36,12 +36,12 @@ F1 = {
 def main(s: Scenario) -> None:
     clipboard = s.fake_clipboard()
     s.dir.mkdir(parents=True, exist_ok=True)
-    path = s.dir / "guide.json"
+    path = s.dir / "assisted.json"
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"guide_version": 1, "chunks": [C1], "findings": [F1]}))
+    tmp.write_text(json.dumps({"assisted_version": 1, "chunks": [C1], "findings": [F1]}))
     os.replace(tmp, path)
-    tui = s.open("-r", "HEAD~2..HEAD", "--guide", str(path))
-    tui.wait_for("guide · not in a chunk")
+    tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
+    tui.wait_for("assisted · not in a chunk")
     tui.keys("Escape").wait_gone("model opinions")
     tui.keys("f").wait_for(r"▶ +2 .*println!")
     tui.keys("p").wait_for("^ COMMENT ")

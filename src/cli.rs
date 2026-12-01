@@ -30,7 +30,7 @@ pub struct CliArgs {
     pub all_files: bool,
     /// Source line (new side) to put the cursor on at startup.
     pub start_line: Option<u32>,
-    /// Review guide JSON file from `--guide`. // guide:
+    /// Assisted-review JSON file from `--assisted`. // guide:
     pub guide_path: Option<String>,
     /// Direct PR target from `tuicr pr <target>`.
     pub pr_target: Option<String>,
@@ -119,8 +119,8 @@ struct TuiOptions {
     #[arg(long = "line", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     start_line: Option<u32>,
 
-    /// Load a review guide (JSON) that orders and annotates the diff.
-    #[arg(long = "guide", value_name = "PATH", value_parser = non_empty_path)] // guide:
+    /// Load an assisted-review file (JSON) that orders and annotates the diff.
+    #[arg(long = "assisted", value_name = "PATH", value_parser = non_empty_path)] // guide:
     guide_path: Option<String>,
 
     /// Review every tracked file in the cwd's git repo.
@@ -788,9 +788,10 @@ mod tests {
     // guide:
     #[test]
     fn should_parse_guide_and_reject_it_with_review_command() {
-        let parsed = parse_for_test(&["tuicr", "--guide", "g.json"]).expect("parse should succeed");
+        let parsed =
+            parse_for_test(&["tuicr", "--assisted", "g.json"]).expect("parse should succeed");
         assert_eq!(parsed.guide_path.as_deref(), Some("g.json"));
-        let err = parse_for_test(&["tuicr", "--guide", "g.json", "review", "list"])
+        let err = parse_for_test(&["tuicr", "--assisted", "g.json", "review", "list"])
             .expect_err("parse should fail");
         assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
     }

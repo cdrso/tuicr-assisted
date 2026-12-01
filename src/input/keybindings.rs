@@ -18,7 +18,7 @@ pub enum GuideAction {
     PanelScrollUp,
     /// `p`: copy the finding at the cursor into the reviewer's own comment.
     Promote,
-    /// `?` in the Guide panel: show or hide the "How this works" section.
+    /// `?` in the Guide panel: show or hide the "How does this work?" section.
     PanelHelp,
 }
 

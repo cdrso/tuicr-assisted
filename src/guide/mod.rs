@@ -1,4 +1,4 @@
-//! Review guide: model and parser for guide format v1 (docs/GUIDE.md).
+//! Review guide: model and parser for guide format v1 (docs/ASSISTED-REVIEW.md).
 
 pub mod model;
 

@@ -11,7 +11,7 @@ use crate::app::{App, FocusedPanel, InputMode};
 use crate::input::{Action, GuideAction};
 
 /// D26: the guide keys and the hint prefix exist only while a guide is loaded and its decorations are on
-/// (`:guide off` gives plain tuicr back).
+/// (`:assisted off` gives plain tuicr back).
 pub fn guide_keys_active(app: &App) -> bool {
     app.guide_loaded() && app.guide.decorations
 }
@@ -38,7 +38,7 @@ pub fn map_guide_normal_key(app: &App, key: KeyEvent) -> Option<Action> {
     }
 }
 
-/// Keys of the Guide panel (`InputMode::Guide`). `leader` stays a prefix so `;g` closes the panel.
+/// Keys of the Guide panel (`InputMode::Guide`). `leader` stays a prefix so `;o` closes the panel.
 pub fn map_guide_panel_key(key: KeyEvent, leader: char) -> Option<Action> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if key.modifiers.contains(KeyModifiers::ALT) {
@@ -70,7 +70,7 @@ pub fn with_guide_hint(app: &App, hints: Cow<'static, str>) -> Cow<'static, str>
         && !hints.is_empty();
     if guide_keys_active(app) && diff_pane_normal_hint {
         Cow::Owned(format!(
-            "   > next stop \u{00b7} a approve \u{00b7} {}g guide \u{00b7} {}",
+            "   > next stop \u{00b7} a approve \u{00b7} {}o overview \u{00b7} {}",
             app.leader_key,
             hints.trim_start()
         ))
@@ -83,7 +83,7 @@ pub fn with_guide_hint(app: &App, hints: Cow<'static, str>) -> Cow<'static, str>
 pub fn guide_help_lines() -> Vec<Line<'static>> {
     vec![
         Line::from(Span::styled(
-            "Review guide (only while a guide is loaded)",
+            "Assisted review (only while a file is loaded)",
             Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
         )),
         Line::from(""),
@@ -91,10 +91,10 @@ pub fn guide_help_lines() -> Vec<Line<'static>> {
         Line::from("  <          Previous tour stop"),
         Line::from("  f / F      Next / previous finding in the diff"),
         Line::from("  a          Approve the current chunk (again to unapprove)"),
-        Line::from("  ;g         Open / close the Guide panel (j/k, Enter, > tour, Esc)"),
+        Line::from("  ;o         Open / close the Overview panel (j/k, Enter, > tour, Esc)"),
         Line::from("  p          Copy the finding at the cursor into a comment"),
-        Line::from("  :guide findings  Hide / show the finding rows under their lines"),
-        Line::from("  ? in the Guide panel, :guide help   how guided review works"),
+        Line::from("  :assisted findings  Hide / show the finding rows under their lines"),
+        Line::from("  ? in the Overview panel, :assisted help   how assisted review works"),
         Line::from(""),
     ]
 }

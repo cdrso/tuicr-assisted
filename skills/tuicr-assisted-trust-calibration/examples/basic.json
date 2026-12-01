@@ -1,6 +1,6 @@
 {
-  "guide_version": 1,
-  "producer": {"name": "tuicr-guide", "model": "claude-sonnet-5-5", "created_at": "2026-11-30T13:40:00Z", "duration_s": 74},
+  "assisted_version": 1,
+  "producer": {"name": "tuicr-assisted-trust-calibration", "model": "claude-sonnet-5-5", "created_at": "2026-11-30T13:40:00Z", "duration_s": 74},
   "target": {"vcs": "git", "scope": "range"},
   "task": "Tidy the demo: add a README line, update the greeting, bump lib::a, and refresh the binary data.",
   "summary": "README gains a line, main prints a new greeting, lib::a returns 2, and data.bin is regenerated.",

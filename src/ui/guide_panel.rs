@@ -1,4 +1,4 @@
-//! The Guide panel (docs/GUIDE.md): replaces the diff pane while `InputMode::Guide` is active. Modelled on
+//! The Guide panel (docs/ASSISTED-REVIEW.md): replaces the diff pane while `InputMode::Guide` is active. Modelled on
 //! `summary_popup.rs`. Row text and layout come from `App::guide_panel_rows`; this file only draws them.
 
 use ratatui::{
@@ -12,7 +12,7 @@ use ratatui::{
 use crate::app::{App, PanelTarget};
 use crate::ui::styles;
 
-const FOOTER: &str = "j/k move \u{b7} Enter go/expand \u{b7} > continue tour \u{b7} Esc close \u{b7} ? how this works";
+const FOOTER: &str = "j/k move \u{b7} Enter go/expand \u{b7} > continue tour \u{b7} Esc close \u{b7} ? how does this work";
 
 pub fn render_guide_panel(frame: &mut Frame, app: &mut App, area: Rect) {
     let (left, right) = app.guide_panel_title(area.width.saturating_sub(2) as usize);

@@ -637,7 +637,7 @@ pub enum InputMode {
     MessageDetails,
     /// View of the active review's pending local-draft comments.
     Summary,
-    /// The Guide panel: replaces the diff pane while a review guide is loaded (`app/guide.rs`). // guide:
+    /// The Overview panel: replaces the diff pane while an assisted-review file is loaded (`app/guide.rs`). // guide:
     Guide,
     Confirm,
     CommitSelect,
@@ -1657,7 +1657,7 @@ pub struct App {
     /// Source line from `--line`, applied once after the first render
     /// (when the viewport height is known) so the target can be centered.
     pub pending_start_line: Option<u32>,
-    /// Review guide state (`--guide`, `:guide`); see `app/guide.rs`. // guide:
+    /// Assisted-review state (`--assisted`, `:assisted`); see `app/guide.rs`. // guide:
     pub guide: guide::GuideState,
 
     // Inline commit selector state (shown at top of diff view for multi-commit reviews)

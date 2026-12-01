@@ -129,7 +129,10 @@ fn chunk(id: &str, path: &str, anchor_text: &str) -> String {
 }
 
 fn guide_json(chunks: &[String]) -> String {
-    format!(r#"{{"guide_version":1,"chunks":[{}]}}"#, chunks.join(","))
+    format!(
+        r#"{{"assisted_version":1,"chunks":[{}]}}"#,
+        chunks.join(",")
+    )
 }
 
 fn write(path: &std::path::Path, text: &str) {
@@ -161,13 +164,13 @@ fn no_guide_path_means_no_status() {
 fn load_valid_guide_sets_status() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     assert!(app.guide_loaded());
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
 }
 
@@ -177,8 +180,12 @@ fn load_missing_file_sets_error_and_keeps_running() {
     let dir = tempfile::tempdir().unwrap();
     app.load_guide(dir.path().join("nope.json"));
     assert!(!app.guide_loaded());
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide error"));
-    assert!(message(&app).starts_with("guide: "), "{}", message(&app));
+    assert_eq!(app.guide_status_text().as_deref(), Some("assisted error"));
+    assert!(
+        message(&app).starts_with("assisted review: "),
+        "{}",
+        message(&app)
+    );
     assert_eq!(app.diff_files.len(), 2);
 }
 
@@ -186,29 +193,33 @@ fn load_missing_file_sets_error_and_keeps_running() {
 fn load_invalid_json_sets_error() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, "{ not json");
     app.load_guide(path);
     assert!(!app.guide_loaded());
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide error"));
-    assert!(message(&app).starts_with("guide: "), "{}", message(&app));
+    assert_eq!(app.guide_status_text().as_deref(), Some("assisted error"));
+    assert!(
+        message(&app).starts_with("assisted review: "),
+        "{}",
+        message(&app)
+    );
 }
 
 #[test]
 fn reload_keeps_previous_guide_on_parse_error() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path.clone());
     write(&path, &two_chunks()[..20]);
     app.reload_guide();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
     assert!(
-        message(&app).starts_with("guide: reload failed: "),
+        message(&app).starts_with("assisted review: reload failed: "),
         "{}",
         message(&app)
     );
@@ -217,7 +228,7 @@ fn reload_keeps_previous_guide_on_parse_error() {
     app.reload_guide();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
 }
 
@@ -225,7 +236,7 @@ fn reload_keeps_previous_guide_on_parse_error() {
 fn poll_detects_rewritten_file() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
     app.load_guide(path.clone());
     assert!(!app.guide_file_changed());
@@ -236,7 +247,7 @@ fn poll_detects_rewritten_file() {
     assert!(app.reload_guide_if_changed());
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
     assert!(!app.guide_file_changed());
 }
@@ -245,7 +256,7 @@ fn poll_detects_rewritten_file() {
 fn poll_guide_changes_honours_the_watch_interval() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
     app.load_guide(path.clone());
     app.review_watch_interval = None;
@@ -255,7 +266,7 @@ fn poll_guide_changes_honours_the_watch_interval() {
     assert!(app.poll_guide_changes());
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
 }
 
@@ -263,7 +274,7 @@ fn poll_guide_changes_honours_the_watch_interval() {
 fn reanchor_after_diff_reload_updates_stops() {
     let (mut app, shared) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     // Chunks that anchored (`Some(i)`), plus the implicit "Not in any chunk" (`None`).
@@ -300,7 +311,7 @@ fn reanchor_after_diff_reload_updates_stops() {
     assert_eq!(unanchored.len(), 1);
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved · 1 unanchored")
+        Some("assisted · not in a chunk · 0/2 approved · 1 unanchored")
     );
 }
 
@@ -308,7 +319,7 @@ fn reanchor_after_diff_reload_updates_stops() {
 fn reanchor_keeps_the_cursor_on_its_line() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     let target = app
         .line_annotations
@@ -338,19 +349,19 @@ fn reanchor_keeps_the_cursor_on_its_line() {
 fn guide_off_and_on_toggle_decorations() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     assert!(app.guide.decorations);
     app.run_guide_command("off");
     assert!(!app.guide.decorations);
-    assert_eq!(app.guide_status_text().as_deref(), Some("guide off"));
+    assert_eq!(app.guide_status_text().as_deref(), Some("assisted off"));
     assert!(app.guide_loaded(), "off keeps the guide, only hides it");
     app.run_guide_command("on");
     assert!(app.guide.decorations);
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
 }
 
@@ -358,19 +369,19 @@ fn guide_off_and_on_toggle_decorations() {
 fn guide_load_and_reload_commands() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.run_guide_command(&format!("load {}", path.display()));
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
     write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
     app.run_guide_command("reload");
     // b's hunk is now outside every chunk: the implicit chunk makes it 2.
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
 }
 
@@ -378,7 +389,7 @@ fn guide_load_and_reload_commands() {
 fn bare_guide_command_toggles_the_panel_not_the_status() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     assert_eq!(app.input_mode, InputMode::Guide, "opened by the first load");
@@ -386,7 +397,7 @@ fn bare_guide_command_toggles_the_panel_not_the_status() {
     assert_eq!(app.input_mode, InputMode::Normal);
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
 }
 
@@ -394,7 +405,7 @@ fn bare_guide_command_toggles_the_panel_not_the_status() {
 fn unknown_guide_subcommand_warns() {
     let (mut app, _) = app();
     app.run_guide_command("frobnicate now");
-    assert_eq!(message(&app), "unknown :guide command: frobnicate now");
+    assert_eq!(message(&app), "unknown :assisted command: frobnicate now");
     assert!(matches!(
         app.message.as_ref().map(|m| &m.message_type),
         Some(MessageType::Warning)
@@ -418,13 +429,13 @@ fn header_shows_guide_status_only_with_a_guide() {
             .map(|c| c.symbol())
             .collect()
     };
-    assert!(!render(&app).contains("guide"));
+    assert!(!render(&app).contains("assisted"));
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     assert!(
-        render(&app).contains("guide · not in a chunk · 0/2 approved"),
+        render(&app).contains("assisted · not in a chunk · 0/2 approved"),
         "{}",
         render(&app)
     );
@@ -445,7 +456,7 @@ fn close_panel(app: &mut App) {
 
 fn load_two(app: &mut App) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     close_panel(app);
@@ -477,7 +488,7 @@ fn next_stop_from_top_goes_to_first_stop() {
 fn next_stop_crosses_files_in_guide_order() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     // Guide order is b before a, the opposite of diff order.
     write(
         &path,
@@ -535,12 +546,12 @@ fn two_far_hunks() -> DiffFile {
 }
 
 /// Approving a chunk whose file stays open (another chunk still has hunks there) keeps the cursor on the
-/// approved stop's hunk header, so a second `a` unapproves (docs/GUIDE.md: the cursor stays put).
+/// approved stop's hunk header, so a second `a` unapproves (docs/ASSISTED-REVIEW.md: the cursor stays put).
 #[test]
 fn approve_keeps_the_cursor_on_its_stop_when_the_file_stays_open() {
     let (mut app, _) = app_with(vec![two_far_hunks()]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
         &guide_json(&[
@@ -569,7 +580,7 @@ fn tour_stop_lands_with_its_header_block_at_the_top() {
     // `jump_to_file` alone doesn't cover).
     let (mut app, _) = app_with(vec![two_far_hunks()]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
         &guide_json(&[r#"{"id":"C1","title":"T C1","ranges":[{"file":"src/long.rs","side":"new","start":100,"end":101}]}"#.to_string()]),
@@ -627,7 +638,7 @@ fn stop_in_filtered_file_is_skipped_with_message() {
         file("src/c.rs", "    let z = 1;"),
     ]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
         &guide_json(&[
@@ -706,10 +717,10 @@ fn guide_keys_unbound_without_guide() {
 fn status_shows_chunk_stop_and_risk() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
-        r#"{"guide_version":1,"chunks":[
+        r#"{"assisted_version":1,"chunks":[
           {"id":"C1","title":"T","risk":{"level":"high","source":"judge"},
            "ranges":[{"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"}]},
           {"id":"C2","title":"U",
@@ -718,17 +729,17 @@ fn status_shows_chunk_stop_and_risk() {
     app.load_guide(path);
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide · not in a chunk · 0/2 approved")
+        Some("assisted · not in a chunk · 0/2 approved")
     );
     app.guide_next_stop();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide C1 1/1 · H · 0/2 approved")
+        Some("assisted C1 1/1 · H · 0/2 approved")
     );
     app.guide_next_stop();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide C2 1/1 · ? · 0/2 approved")
+        Some("assisted C2 1/1 · ? · 0/2 approved")
     );
     assert_eq!(app.guide_current_chunk(), Some(1));
 }
@@ -737,14 +748,14 @@ fn status_shows_chunk_stop_and_risk() {
 fn status_names_implicit_chunk_with_dash() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &guide_json(&[chunk("C1", "src/a.rs", "let x = 1;")]));
     app.load_guide(path);
     app.guide_next_stop();
     app.guide_next_stop();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide — 1/1 · ? · 0/2 approved")
+        Some("assisted — 1/1 · ? · 0/2 approved")
     );
 }
 
@@ -819,7 +830,11 @@ fn failed_guide_load_keeps_current_guide() {
         "the previous guide survives a failed load"
     );
     assert_eq!(app.guide.path, before_path, "and so does its watched path");
-    assert!(message(&app).starts_with("guide: "), "{}", message(&app));
+    assert!(
+        message(&app).starts_with("assisted review: "),
+        "{}",
+        message(&app)
+    );
     app.load_guide(dir.path().join("missing.json"));
     assert!(app.guide_loaded());
     assert!(
@@ -849,7 +864,7 @@ fn three_files() -> (App, tempfile::TempDir) {
         file("src/c.rs", "    let z = 1;"),
     ]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     let c1 = r#"{"id":"C1","title":"T","ranges":[
         {"file":"src/a.rs","side":"new","start":2,"end":2,"anchor_text":"let x = 1;"},
         {"file":"src/b.rs","side":"new","start":2,"end":2,"anchor_text":"let y = 1;"}]}"#;
@@ -953,7 +968,7 @@ fn two_hunk_app() -> (App, tempfile::TempDir) {
     f.content_hash = DiffFile::compute_content_hash(&f.hunks);
     let (mut app, _) = app_with(vec![f]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     let c2 = r#"{"id":"C2","title":"U","ranges":[
         {"file":"src/m.rs","side":"new","start":22,"end":22,"anchor_text":"let w = 2;"}]}"#;
     write(
@@ -998,10 +1013,10 @@ fn approve_file_stop_marks_file_reviewed() {
     b.content_hash = DiffFile::compute_content_hash(&b.hunks);
     let (mut app, _) = app_with(vec![file("src/a.rs", "    let x = 1;"), b]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
-        r#"{"guide_version":1,"chunks":[{"id":"C1","title":"T","ranges":[{"file":"src/b.rs"}]}]}"#,
+        r#"{"assisted_version":1,"chunks":[{"id":"C1","title":"T","ranges":[{"file":"src/b.rs"}]}]}"#,
     );
     app.load_guide(path);
     app.guide_next_stop();
@@ -1019,7 +1034,7 @@ fn approve_file_stop_marks_file_reviewed() {
 fn approve_outside_chunk_warns() {
     let (mut app, _dir) = three_files();
     app.guide_approve_current_chunk();
-    assert_eq!(message(&app), "not in a guide chunk");
+    assert_eq!(message(&app), "not in a chunk");
     assert_eq!(app.session.reviewed_count(), 0);
 }
 
@@ -1027,7 +1042,7 @@ fn approve_outside_chunk_warns() {
 fn shared_hunk_counts_for_both_chunks() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
         &guide_json(&[
@@ -1051,12 +1066,12 @@ fn status_counts_approved_chunks() {
     app.guide_next_stop();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide C1 1/2 · ? · 0/2 approved")
+        Some("assisted C1 1/2 · ? · 0/2 approved")
     );
     app.guide_approve_current_chunk();
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("guide C1 1/2 · ? · 1/2 approved")
+        Some("assisted C1 1/2 · ? · 1/2 approved")
     );
 }
 
@@ -1136,7 +1151,7 @@ const LONG_RATIONALE: &str = r#","rationale_source":"author","rationale":"This c
 fn guide_app(files: Vec<DiffFile>, chunks: &[String]) -> (App, tempfile::TempDir) {
     let (mut app, _) = app_with(files);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &guide_json(chunks));
     app.load_guide(path);
     close_panel(&mut app);
@@ -1418,7 +1433,7 @@ fn three_file_app() -> App {
 /// Load `value` as the guide of `app` (the panel opens: first load).
 fn load_value(app: &mut App, value: serde_json::Value) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &value.to_string());
     app.load_guide(path);
     dir
@@ -1427,7 +1442,7 @@ fn load_value(app: &mut App, value: serde_json::Value) -> tempfile::TempDir {
 /// A guide with everything the panel can show. C1 (3 stops, high risk by the judge) and C2 (1 stop).
 fn rich_guide() -> serde_json::Value {
     serde_json::json!({
-        "guide_version": 1,
+        "assisted_version": 1,
         "producer": {"name": "judge", "model": "claude-sonnet-5-5",
                      "created_at": "2026-01-02T13:40:12Z", "duration_s": 74},
         "task": "Batch-insert records in one transaction",
@@ -1528,7 +1543,7 @@ fn rows_for_absent_data_are_omitted() {
     let mut app = three_file_app();
     let _dir = load_value(
         &mut app,
-        serde_json::json!({"guide_version": 1, "chunks": [
+        serde_json::json!({"assisted_version": 1, "chunks": [
             {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
     );
     let rows = row_texts(&app, 100);
@@ -1548,7 +1563,7 @@ fn rows_for_absent_data_are_omitted() {
         );
     }
     assert!(
-        rows[0].contains("How this works"),
+        rows[0].contains("How does this work?"),
         "help is first: {rows:#?}"
     );
     assert!(
@@ -1598,7 +1613,7 @@ fn implicit_chunk_row_shows_question_mark() {
     let mut app = three_file_app();
     let _dir = load_value(
         &mut app,
-        serde_json::json!({"guide_version": 1, "chunks": [
+        serde_json::json!({"assisted_version": 1, "chunks": [
             {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
     );
     let rows = row_texts(&app, 100);
@@ -1614,13 +1629,13 @@ fn header_says_model_opinions_not_verdicts() {
     let (left, right) = app.guide_panel_title(120);
     assert_eq!(
         left,
-        " Guide \u{b7} AI review by claude-sonnet-5-5 \u{b7} 13:40 \u{b7} 74s \u{b7} model opinions, not verdicts "
+        " Overview \u{b7} AI review by claude-sonnet-5-5 \u{b7} 13:40 \u{b7} 74s \u{b7} model opinions, not verdicts "
     );
     assert_eq!(right, " 0/2 approved ");
     let mut bare = three_file_app();
     let _dir = load_value(
         &mut bare,
-        serde_json::json!({"guide_version": 1, "chunks": [
+        serde_json::json!({"assisted_version": 1, "chunks": [
             {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
     );
     let (left, _) = bare.guide_panel_title(120);
@@ -1754,18 +1769,18 @@ fn opens_on_first_load_not_on_reload() {
         InputMode::Normal,
         "a reload does not reopen it"
     );
-    app.load_guide(dir.path().join("guide.json"));
+    app.load_guide(dir.path().join("assisted.json"));
     assert_eq!(
         app.input_mode,
         InputMode::Normal,
-        "nor does a later :guide load"
+        "nor does a later :assisted load"
     );
 }
 
 #[test]
 fn failed_first_load_does_not_use_up_the_opening() {
     let mut app = three_file_app();
-    app.load_guide(PathBuf::from("/nonexistent/guide.json"));
+    app.load_guide(PathBuf::from("/nonexistent/assisted.json"));
     assert_eq!(app.input_mode, InputMode::Normal);
     let _dir = load_value(&mut app, rich_guide());
     assert_eq!(app.input_mode, InputMode::Guide);
@@ -1777,31 +1792,31 @@ fn esc_and_leader_g_close_panel() {
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.input_mode, InputMode::Normal);
     press(&mut app, KeyCode::Char(';'));
-    press(&mut app, KeyCode::Char('g'));
-    assert_eq!(app.input_mode, InputMode::Guide, ";g opens");
+    press(&mut app, KeyCode::Char('o'));
+    assert_eq!(app.input_mode, InputMode::Guide, ";o opens");
     press(&mut app, KeyCode::Char(';'));
-    press(&mut app, KeyCode::Char('g'));
-    assert_eq!(app.input_mode, InputMode::Normal, ";g closes");
+    press(&mut app, KeyCode::Char('o'));
+    assert_eq!(app.input_mode, InputMode::Normal, ";o closes");
     app.toggle_guide_panel();
     press(&mut app, KeyCode::Char('q'));
     assert_eq!(app.input_mode, InputMode::Normal, "q closes");
     app.run_guide_command("");
-    assert_eq!(app.input_mode, InputMode::Guide, "bare :guide opens");
+    assert_eq!(app.input_mode, InputMode::Guide, "bare :assisted opens");
     app.run_guide_command("");
-    assert_eq!(app.input_mode, InputMode::Normal, "bare :guide closes");
+    assert_eq!(app.input_mode, InputMode::Normal, "bare :assisted closes");
 }
 
 #[test]
 fn leader_g_does_nothing_without_a_guide_or_with_decorations_off() {
     let mut app = three_file_app();
     press(&mut app, KeyCode::Char(';'));
-    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('o'));
     assert_eq!(app.input_mode, InputMode::Normal);
     let _dir = load_value(&mut app, rich_guide());
     press(&mut app, KeyCode::Esc);
     app.run_guide_command("off");
     press(&mut app, KeyCode::Char(';'));
-    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('o'));
     assert_eq!(app.input_mode, InputMode::Normal);
 }
 
@@ -1810,7 +1825,10 @@ fn bare_guide_without_a_guide_warns() {
     let mut app = three_file_app();
     app.run_guide_command("");
     assert_eq!(app.input_mode, InputMode::Normal);
-    assert_eq!(message(&app), "guide: none loaded (use :guide load <path>)");
+    assert_eq!(
+        message(&app),
+        "assisted review: none loaded (use :assisted load <path>)"
+    );
 }
 
 #[test]
@@ -1964,7 +1982,7 @@ fn panel_draws_in_place_of_the_diff() {
         screen.contains("j/k move \u{b7} Enter go/expand \u{b7} > continue tour \u{b7} Esc close"),
         "{screen}"
     );
-    assert!(screen.contains(" GUIDE "), "mode chip: {screen}");
+    assert!(screen.contains(" OVERVIEW "), "mode chip: {screen}");
 }
 
 #[test]
@@ -1973,7 +1991,7 @@ fn hint_line_adds_leader_g() {
     let _dir = load_two(&mut app);
     app.message = None;
     assert!(
-        status_line(&app).contains("> next stop \u{b7} a approve \u{b7} ;g guide"),
+        status_line(&app).contains("> next stop \u{b7} a approve \u{b7} ;o overview"),
         "{}",
         status_line(&app)
     );
@@ -1983,7 +2001,7 @@ fn hint_line_adds_leader_g() {
 fn panel_hint_names_its_keys() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     app.message = None;
@@ -2115,7 +2133,7 @@ fn risk_colours_are_a_heat_scale_without_green() {
     }
 }
 
-// ---- T10: finding rows under their line, `f` / `F`, `:guide findings` ----
+// ---- T10: finding rows under their line, `f` / `F`, `:assisted findings` ----
 
 fn finding_json(id: &str, level: &str, line: u32, title: &str, scenario: &str) -> String {
     format!(
@@ -2126,11 +2144,11 @@ fn finding_json(id: &str, level: &str, line: u32, title: &str, scenario: &str) -
 fn finding_app_with(files: Vec<DiffFile>, findings: &[String]) -> (App, tempfile::TempDir) {
     let (mut app, _) = app_with(files);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
         &format!(
-            r#"{{"guide_version":1,"chunks":[{}],"findings":[{}]}}"#,
+            r#"{{"assisted_version":1,"chunks":[{}],"findings":[{}]}}"#,
             chunk("C1", "src/a.rs", "let x = 1;"),
             findings.join(",")
         ),
@@ -2241,7 +2259,7 @@ fn finding_rows_hidden_by_guide_findings_toggle() {
     assert!(finding_row_idxs(&app).is_empty());
     assert!(app.guide_finding_rows(0, 80).is_empty());
     // The status segment and the guide keys are unchanged.
-    assert!(app.guide_status_text().unwrap().starts_with("guide"));
+    assert!(app.guide_status_text().unwrap().starts_with("assisted"));
     assert!(crate::input::guide_keys::guide_keys_active(&app));
     app.run_guide_command("findings");
     assert!(!finding_row_idxs(&app).is_empty());
@@ -2555,7 +2573,7 @@ fn promoted_comment_is_saved_as_the_users_and_cancel_saves_nothing() {
     assert!(!finding_row_idxs(&app).is_empty(), "the finding row stays");
 }
 
-// ---- T11: the "How this works" panel section ----
+// ---- T11: the "How does this work?" panel section ----
 
 fn help_row(app: &App, width: usize) -> Option<usize> {
     app.guide_panel_rows(width)
@@ -2567,13 +2585,13 @@ fn help_row(app: &App, width: usize) -> Option<usize> {
 fn help_section_is_first_and_collapsed_by_default() {
     let (app, _dir) = rich_app();
     let rows = app.guide_panel_rows(100);
-    assert_eq!(rows[0].text, "\u{25b8} How this works  ?");
+    assert_eq!(rows[0].text, "\u{25b8} How does this work?  ?");
     assert_eq!(
         rows[0].target,
         Some(PanelTarget::Toggle(PanelSection::Help))
     );
     assert!(
-        !rows.iter().any(|r| r.text.contains("Why a guide")),
+        !rows.iter().any(|r| r.text.contains("Trust calibration")),
         "collapsed"
     );
 }
@@ -2590,12 +2608,12 @@ fn question_mark_in_panel_expands_help_and_selects_it() {
         Some(PanelTarget::Toggle(PanelSection::Help))
     );
     let rows = row_texts(&app, 100);
-    assert_eq!(rows[0], "\u{25be} How this works  ?");
-    assert_eq!(rows[1], "Why a guide");
+    assert_eq!(rows[0], "\u{25be} How does this work?  ?");
+    assert_eq!(rows[1], "Trust calibration");
     assert_eq!(app.guide.panel_scroll, 0);
     // Enter toggles it like the other sections.
     press(&mut app, KeyCode::Enter);
-    assert_eq!(row_texts(&app, 100)[0], "\u{25b8} How this works  ?");
+    assert_eq!(row_texts(&app, 100)[0], "\u{25b8} How does this work?  ?");
 }
 
 #[test]
@@ -2605,8 +2623,8 @@ fn question_mark_again_collapses_help() {
     press(&mut app, KeyCode::Char('?'));
     assert_eq!(app.input_mode, InputMode::Guide);
     let rows = row_texts(&app, 100);
-    assert_eq!(rows[0], "\u{25b8} How this works  ?");
-    assert!(!rows.iter().any(|r| r.contains("Why a guide")));
+    assert_eq!(rows[0], "\u{25b8} How does this work?  ?");
+    assert!(!rows.iter().any(|r| r.contains("Trust calibration")));
 }
 
 #[test]
@@ -2620,7 +2638,7 @@ fn guide_help_command_opens_panel_with_help_expanded() {
         Some(PanelTarget::Toggle(PanelSection::Help))
     );
     let rows = row_texts(&app, 100);
-    assert_eq!(rows[0], "\u{25be} How this works  ?");
+    assert_eq!(rows[0], "\u{25be} How does this work?  ?");
     assert!(
         rows.iter()
             .any(|r| r.contains("Trust-Calibrated Code Review"))
@@ -2635,7 +2653,10 @@ fn guide_help_without_guide_answers_like_bare_guide() {
     app.message = None;
     app.run_guide_command("help");
     assert_eq!(message(&app), bare);
-    assert_eq!(bare, "guide: none loaded (use :guide load <path>)");
+    assert_eq!(
+        bare,
+        "assisted review: none loaded (use :assisted load <path>)"
+    );
     assert_eq!(app.input_mode, InputMode::Normal);
 }
 
@@ -2661,17 +2682,51 @@ fn help_shows_configured_leader() {
     let rows = row_texts(&app, 100);
     assert!(
         rows.iter()
-            .any(|r| r.starts_with("  ;g ") && r.contains("open / close this panel")),
+            .any(|r| r.starts_with("  ;o ") && r.contains("open / close this panel")),
         "{rows:#?}"
     );
     app.leader_key = ',';
     let rows = row_texts(&app, 100);
     assert!(
         rows.iter()
-            .any(|r| r.starts_with("  ,g ") && r.contains("open / close this panel")),
+            .any(|r| r.starts_with("  ,o ") && r.contains("open / close this panel")),
         "{rows:#?}"
     );
     assert!(!rows.iter().any(|r| r.contains("<leader>")));
+}
+
+#[test]
+fn help_has_the_two_opening_sections_and_a_terms_section() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_expanded.push(PanelSection::Help);
+    let rows = row_texts(&app, 300);
+    let at = |h: &str| {
+        rows.iter()
+            .position(|r| r == h)
+            .unwrap_or_else(|| panic!("no {h:?}"))
+    };
+    assert_eq!(at("Trust calibration"), 1);
+    assert!(at("Trust calibration") < at("The approach"));
+    assert!(at("The approach") < at("Where it comes from"));
+    assert!(at("Where it comes from") < at("Terms"));
+    assert!(at("Terms") < at("Reading it"));
+    let terms = &rows[at("Terms") + 1..at("Reading it")];
+    for (label, text) in [
+        ("Hunk", "a block of changed lines in one file"),
+        ("Chunk", "one logical part of the change"),
+        ("Stop", "one hunk of a chunk"),
+        ("Tour", "the chunks in reading order"),
+        ("AI review", "a second model that reviews the change"),
+        ("Author", "the agent that made the change"),
+        ("Approve", "marks all its hunks reviewed at once"),
+    ] {
+        assert!(
+            terms
+                .iter()
+                .any(|r| r.starts_with(&format!("  {label} ")) && r.contains(text)),
+            "missing term {label:?}: {terms:#?}"
+        );
+    }
 }
 
 #[test]
@@ -2695,12 +2750,12 @@ fn help_copy_credits_the_paper_and_names_no_single_agent() {
 fn panel_hint_and_help_popup_advertise_the_help() {
     let (mut app, _) = app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(&path, &two_chunks());
     app.load_guide(path);
     app.message = None;
     assert!(
-        status_line(&app).contains("? how this works"),
+        status_line(&app).contains("? how does this work"),
         "{}",
         status_line(&app)
     );
@@ -2710,7 +2765,7 @@ fn panel_hint_and_help_popup_advertise_the_help() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        help.contains("? in the Guide panel, :guide help   how guided review works"),
+        help.contains("? in the Overview panel, :assisted help   how assisted review works"),
         "{help}"
     );
 }
@@ -2721,7 +2776,7 @@ fn panel_hint_and_help_popup_advertise_the_help() {
 fn enter_on_chunk_header_row_opens_the_approved_hunk_below_it() {
     let (mut app, _) = app_with(vec![two_far_hunks()]);
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("guide.json");
+    let path = dir.path().join("assisted.json");
     write(
         &path,
         &guide_json(&[

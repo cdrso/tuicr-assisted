@@ -118,24 +118,43 @@ and Draft. Inline comments land on their lines; review-level comments become the
 | Azure DevOps | `AZURE_DEVOPS_EXT_PAT`, or `az login` | Approve / Request changes cast a vote; no drafts, so Draft posts like Comment; needs a local clone | [docs/AZURE.md](docs/AZURE.md) |
 | Gerrit | `GERRIT_USERNAME` / `GERRIT_PASSWORD` | Approve votes Code-Review +2, Request changes -1; Draft keeps Gerrit drafts; needs a local clone | [docs/GERRIT.md](docs/GERRIT.md) |
 
-## Guided review
+## Assisted review
 
-A review guide is a JSON file that splits a diff into chunks in reading order, rates the risk of each chunk, and
-lists findings from a separate AI review of the change. tuicr displays the guide and records what you do with it; it
-never runs a model. The [tuicr-guide skill](skills/tuicr-guide/SKILL.md) writes guides with the coding agent you
-already use (Claude Code, Codex, OpenCode), and any other tool can write the format ([docs/GUIDE.md](docs/GUIDE.md)).
+An AI agent presents every line of a change with the same confidence, so a reviewer either reads every line with the
+same care or skims and misses the risky parts. Assisted review applies trust calibration, from the paper
+[Trust-Calibrated Code Review](https://arxiv.org/abs/2606.01969): spend review effort in proportion to the risk of
+each part of the change. The ratings tell you where to look first; you still judge the code.
+
+An assisted-review file is a JSON file that splits a diff into chunks in reading order, rates the risk of each
+chunk, and lists findings from a separate AI review of the change. tuicr displays the file and records what you do
+with it; it never runs a model. The
+[tuicr-assisted-trust-calibration skill](skills/tuicr-assisted-trust-calibration/SKILL.md) writes the file with the
+coding agent you already use (Claude Code, Codex, OpenCode), and any other tool can write the format
+([docs/ASSISTED-REVIEW.md](docs/ASSISTED-REVIEW.md)).
+
+| Term | Meaning |
+|---|---|
+| Hunk | A block of changed lines in one file, with the unchanged lines around it; its header row starts with `@@` |
+| Chunk | One logical part of the change: the hunks, possibly in several files, that belong together |
+| Stop | One hunk of a chunk; the tour moves stop by stop, chunk by chunk |
+| Risk | Likelihood of a defect times its impact, with reasons and who rated it |
+| Finding | A specific concern the AI review attaches to a line |
+| AI review | A second model run that reviews the change without seeing the conversation that produced it |
+| Approve | `a` on any hunk of a chunk marks all of its hunks reviewed at once; no need for `R` on each hunk |
+
+All terms: [docs/ASSISTED-REVIEW.md](docs/ASSISTED-REVIEW.md#terms).
 
 ```bash
-tuicr -w --guide guide.json     # any target works: -r main..HEAD, pr 125, ...
+tuicr -w --assisted assisted.json     # any target works: -r main..HEAD, pr 125, ...
 ```
 
-1. The Guide panel opens first. It shows the task, a summary, what the AI review did not check, each chunk with its
+1. The Overview panel opens first. It shows the task, a summary, what the AI review did not check, each chunk with its
    risk and progress, the findings, and the claims made by the agent that wrote the change.
 2. Press `Enter` on a chunk to start there, or `>` to start at the first one. Each stop has a header above its hunk
    with the chunk title, the risk, who rated it, and the reasoning.
 3. Read the code and comment with `c` as usual. Press `a` to approve the chunk, which marks its hunks reviewed.
 4. `>` and `<` move between stops. Hunks that no chunk covers form the last stop, so every change is still shown.
-5. `<leader>g` reopens the panel. `:wq` saves; the exported review contains only your own comments.
+5. `<leader>o` reopens the panel. `:wq` saves; the exported review contains only your own comments.
 
 Risk is `H`, `M` or `L` (red, orange, yellow), or `?` when it was not assessed. Findings are marked `▲` (likely a
 problem), `△` (worth a look) or `✓` (checked). Both come from the AI review and are opinions, not verdicts.
@@ -146,11 +165,11 @@ problem), `△` (worth a look) or `✓` (checked). Both come from the AI review 
 | `a` | Approve the chunk under the cursor; press again to undo |
 | `f` / `F` | Next / previous finding (findings are shown under the line they refer to) |
 | `p` | Copy the finding at the cursor into a comment of your own |
-| `?` in the Guide panel, `:guide help` | Explain how guided review works |
-| `<leader>g` | Open or close the Guide panel |
-| `:guide findings` | Hide or show the finding rows in the diff |
-| `:guide load <path>`, `:guide reload` | Load a guide, or re-read it now (tuicr also reloads it when the file changes) |
-| `:guide off`, `:guide on` | Hide or show the guide; `off` returns the plain diff and disables these keys |
+| `?` in the Overview panel, `:assisted help` | Explain how assisted review works |
+| `<leader>o` | Open or close the Overview panel |
+| `:assisted findings` | Hide or show the finding rows in the diff |
+| `:assisted load <path>`, `:assisted reload` | Load a file, or re-read it now (tuicr also reloads it when the file changes) |
+| `:assisted off`, `:assisted on` | Hide or show assisted review; `off` returns the plain diff and disables these keys |
 
 ## Essential keys
 
@@ -222,8 +241,8 @@ comments.
 | [docs/GITHUB.md](docs/GITHUB.md), [docs/GITLAB.md](docs/GITLAB.md), [docs/GITEA.md](docs/GITEA.md) | Forge setup, submit behaviour, limitations |
 | [docs/BITBUCKET.md](docs/BITBUCKET.md), [docs/AZURE.md](docs/AZURE.md), [docs/GERRIT.md](docs/GERRIT.md) | Forge setup, submit behaviour, limitations |
 | [skills/tuicr/SKILL.md](skills/tuicr/SKILL.md) | The agent skill and its split-pane wrappers |
-| [docs/GUIDE.md](docs/GUIDE.md) | Guided review: the guide format, the Guide panel and its keys |
-| [skills/tuicr-guide/SKILL.md](skills/tuicr-guide/SKILL.md) | The agent skill that writes a review guide for a diff |
+| [docs/ASSISTED-REVIEW.md](docs/ASSISTED-REVIEW.md) | Assisted review: the file format, the Overview panel and its keys |
+| [skills/tuicr-assisted-trust-calibration/SKILL.md](skills/tuicr-assisted-trust-calibration/SKILL.md) | The agent skill that writes an assisted-review file for a diff |
 
 ## Sponsors
 

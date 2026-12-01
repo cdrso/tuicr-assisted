@@ -21,12 +21,12 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `{` / `}` | Jump to previous / next file |
 | `<leader>p` | Open the file picker (see below) |
 | `[` / `]` | Jump to previous / next hunk |
-| `<` / `>` | Previous / next review-guide tour stop; bound only while a guide is loaded and shown (not after `:guide off`), see [GUIDE.md](GUIDE.md) |
-| `<leader>g` | Open / close the Guide panel (only while a guide is loaded and shown); keys inside: `j`/`k` move, `Enter` go/expand, `>` continue the tour, `Ctrl-d`/`Ctrl-u` scroll, `Esc`/`q` close; see [GUIDE.md](GUIDE.md) |
-| `f` / `F` | Next / previous review-guide finding in the diff (`last finding` / `first finding` at the ends); same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
-| `p` | Copy the review-guide finding at the cursor (on its rows or its line) into a pre-filled comment of your own; `no finding here` elsewhere; same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
-| `?` in the Guide panel | Expand / collapse the "How this works" section, see [GUIDE.md](GUIDE.md) |
-| `a` | Approve the current guide chunk (marks all its hunks reviewed; again to unapprove); same binding rule as `<` / `>`, see [GUIDE.md](GUIDE.md) |
+| `<` / `>` | Previous / next assisted-review tour stop; bound only while an assisted-review file is loaded and shown (not after `:assisted off`), see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `<leader>o` | Open / close the Overview panel (only while an assisted-review file is loaded and shown); keys inside: `j`/`k` move, `Enter` go/expand, `>` continue the tour, `Ctrl-d`/`Ctrl-u` scroll, `Esc`/`q` close; see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `f` / `F` | Next / previous assisted-review finding in the diff (`last finding` / `first finding` at the ends); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `p` | Copy the assisted-review finding at the cursor (on its rows or its line) into a pre-filled comment of your own; `no finding here` elsewhere; same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `?` in the Overview panel | Expand / collapse the "How does this work?" section, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `a` | Approve the current chunk (marks all its hunks reviewed; again to unapprove); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `m` / `M` | Jump to next / previous comment |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |
@@ -311,12 +311,12 @@ In command mode,
 | `:diff` | Toggle diff view (unified / side-by-side) |
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
-| `:guide` | Toggle the Guide panel; see [GUIDE.md](GUIDE.md) |
-| `:guide load <path>` | Load the review guide at `<path>`; a successful load replaces the current guide, a failed load keeps it |
-| `:guide reload` | Re-read the guide file now; a failed reload keeps the previous guide |
-| `:guide help` | Open the Guide panel with "How this works" expanded |
-| `:guide findings` | Hide / show the finding rows under their diff lines (default shown) |
-| `:guide off` / `:guide on` | Hide / show every guide decoration and the guide keys (`>` `<` `a` `f` `F` `p` `<leader>g`); the plain diff is never affected |
+| `:assisted` | Toggle the Overview panel; see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `:assisted load <path>` | Load the assisted-review file at `<path>`; a successful load replaces the current file, a failed load keeps it |
+| `:assisted reload` | Re-read the file now; a failed reload keeps the previous one |
+| `:assisted help` | Open the Overview panel with "How does this work?" expanded |
+| `:assisted findings` | Hide / show the finding rows under their diff lines (default shown) |
+| `:assisted off` / `:assisted on` | Hide / show every assisted-review decoration and its keys (`>` `<` `a` `f` `F` `p` `<leader>o`); the plain diff is never affected |
 | `:focus` (`:f`) | Toggle single-file view |
 | `:stage` | Stage reviewed files (unstaged diffs only) |
 | `:vim` (`:set vim!`) / `:novim` (`:set novim`) / `:set vim` | Toggle / disable / enable vim modal editing in the comment box (overrides `comment_vim`) |

@@ -408,8 +408,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
                 app.enter_file_picker_mode();
                 return false;
             }
-            // guide: `<leader>g` toggles the Guide panel, only while the guide keys are active
-            KeyCode::Char('g') if crate::input::guide_keys::guide_keys_active(app) => {
+            // guide: `<leader>o` toggles the Overview panel, only while the guide keys are active
+            KeyCode::Char('o') if crate::input::guide_keys::guide_keys_active(app) => {
                 app.toggle_guide_panel();
                 return false;
             }
@@ -1296,7 +1296,7 @@ pub fn handle_command_action(app: &mut App, action: Action) {
                 }
                 CommandAfterDispatch::ExitCommandMode
             } else if let Some(rest) = guide_command_args(&cmd) {
-                // guide: leave command mode first so `:guide` can open the panel without cleanup clobbering it
+                // guide: leave command mode first so `:assisted` can open the panel without cleanup clobbering it
                 app.exit_command_mode();
                 app.run_guide_command(rest);
                 CommandAfterDispatch::KeepMode
@@ -1313,9 +1313,9 @@ pub fn handle_command_action(app: &mut App, action: Action) {
     }
 }
 
-/// `guide` or `guide <args>` (but not `guidefoo`) -> the args. // guide:
+/// `assisted` or `assisted <args>` (but not `assistedfoo`) -> the args. // guide:
 fn guide_command_args(cmd: &str) -> Option<&str> {
-    let rest = cmd.strip_prefix("guide")?;
+    let rest = cmd.strip_prefix("assisted")?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 

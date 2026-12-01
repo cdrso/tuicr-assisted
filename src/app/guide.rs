@@ -1,8 +1,8 @@
-//! Review guide state on `App`: load, reload on file change, re-anchor, `:guide` commands, status text.
+//! Review guide state on `App`: load, reload on file change, re-anchor, `:assisted` commands, status text.
 //!
-//! The guide file is owned by an external producer; tuicr only reads it (docs/GUIDE.md). Parsing is
+//! The guide file is owned by an external producer; tuicr only reads it (docs/ASSISTED-REVIEW.md). Parsing is
 //! `crate::guide::parse_guide`, anchoring is `crate::guide::anchor::anchor`. Nothing here calls a model or
-//! infers risk (docs/GUIDE.md).
+//! infers risk (docs/ASSISTED-REVIEW.md).
 
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
@@ -25,7 +25,7 @@ pub struct LoadedGuide {
     pub warnings: Vec<String>,
 }
 
-/// One pre-wrapped row of a chunk header block (docs/GUIDE.md).
+/// One pre-wrapped row of a chunk header block (docs/ASSISTED-REVIEW.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideHeaderRow {
     pub text: String,
@@ -33,7 +33,7 @@ pub struct GuideHeaderRow {
     pub risk: Option<crate::guide::model::Level>,
 }
 
-/// One pre-wrapped row of a finding block under its diff line (docs/GUIDE.md).
+/// One pre-wrapped row of a finding block under its diff line (docs/ASSISTED-REVIEW.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideFindingRow {
     pub text: String,
@@ -42,7 +42,7 @@ pub struct GuideFindingRow {
     pub is_title: bool,
 }
 
-/// What Enter does on a selectable panel row (docs/GUIDE.md).
+/// What Enter does on a selectable panel row (docs/ASSISTED-REVIEW.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelTarget {
     /// Position in `anchored.chunks`.
@@ -58,7 +58,7 @@ pub enum PanelSection {
     Walkthrough,
     Claims,
     Unanchored,
-    /// The fixed "How this works" help; first section of the panel.
+    /// The fixed "How does this work?" help; first section of the panel.
     Help,
 }
 
@@ -76,11 +76,11 @@ pub struct GuideState {
     pub loaded: Option<LoadedGuide>,
     /// Last load or reload error. A failed reload keeps `loaded` (the previous guide).
     pub error: Option<String>,
-    /// Tour bookmark: index into the flattened stop list of the last stop reached (docs/GUIDE.md).
+    /// Tour bookmark: index into the flattened stop list of the last stop reached (docs/ASSISTED-REVIEW.md).
     pub tour_pos: Option<usize>,
-    /// `:guide off` turns this false; the plain diff returns (P1).
+    /// `:assisted off` turns this false; the plain diff returns (P1).
     pub decorations: bool,
-    /// The panel auto-opens on the first successful load of the session only (docs/GUIDE.md).
+    /// The panel auto-opens on the first successful load of the session only (docs/ASSISTED-REVIEW.md).
     pub panel_seen: bool,
     /// Selected panel row, by target so it survives width changes and reloads.
     pub panel_sel: Option<PanelTarget>,
@@ -91,7 +91,7 @@ pub struct GuideState {
     /// Width the panel was last rendered at; key handling lays rows out at this width.
     pub panel_width: usize,
     pub panel_expanded: Vec<PanelSection>,
-    /// `:guide findings` toggles the finding rows under their diff lines (default shown).
+    /// `:assisted findings` toggles the finding rows under their diff lines (default shown).
     pub findings_visible: bool,
     /// (mtime, len) of the guide file at the last read attempt; `None` when it could not be read.
     stamp: Option<(SystemTime, u64)>,
@@ -131,7 +131,7 @@ fn read_guide(path: &std::path::Path) -> std::result::Result<crate::guide::Parse
 }
 
 impl App {
-    /// The header rows above a stop's hunk header (docs/GUIDE.md): the single source of row text and row count
+    /// The header rows above a stop's hunk header (docs/ASSISTED-REVIEW.md): the single source of row text and row count
     /// for `rebuild_annotations`, both renderers, `file_render_body_height` and `annotation_row_height`.
     /// `width` is the full row width; the 2-column cursor indicator is reserved here. Empty when decorations
     /// are off or the hunk is not a stop.
@@ -366,7 +366,7 @@ impl App {
             .sum()
     }
 
-    /// The rows of the finding block under its diff line (docs/GUIDE.md): the single source of row text and count
+    /// The rows of the finding block under its diff line (docs/ASSISTED-REVIEW.md): the single source of row text and count
     /// for `rebuild_annotations`, both renderers, `file_render_body_height` and `annotation_row_height`.
     /// `finding_pos` indexes `anchored.findings`; `width` is the full row width (2 columns are reserved for the
     /// cursor indicator). Empty when the rows are not shown or `finding_pos` is out of range.
@@ -466,7 +466,7 @@ impl App {
                     self.guide.stamp = stamp;
                     self.guide.path = Some(path);
                 }
-                self.set_warning(format!("guide: {e}"));
+                self.set_warning(format!("assisted review: {e}"));
                 self.guide.error = Some(e);
             }
         }
@@ -475,7 +475,7 @@ impl App {
     /// Re-read the guide file. A failure keeps the previous guide.
     pub fn reload_guide(&mut self) {
         let Some(path) = self.guide.path.clone() else {
-            self.set_warning("guide: no guide loaded (use :guide load <path>)");
+            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
             return;
         };
         self.guide.stamp = file_stamp(&path);
@@ -484,11 +484,11 @@ impl App {
                 self.guide.error = None;
                 self.install_guide(parsed);
                 if !self.warn_about_guide_warnings() {
-                    self.set_message("guide: reloaded");
+                    self.set_message("assisted review: reloaded");
                 }
             }
             Err(e) => {
-                self.set_warning(format!("guide: reload failed: {e}"));
+                self.set_warning(format!("assisted review: reload failed: {e}"));
                 self.guide.error = Some(e);
             }
         }
@@ -502,7 +502,7 @@ impl App {
             return false;
         };
         let msg = format!(
-            "guide: {} warning(s), first: {first}",
+            "assisted review: {} warning(s), first: {first}",
             loaded.warnings.len()
         );
         self.set_warning(msg);
@@ -676,7 +676,7 @@ impl App {
         self.move_cursor_to_annotation(target);
     }
 
-    // ---- tour (docs/GUIDE.md) ----
+    // ---- tour (docs/ASSISTED-REVIEW.md) ----
 
     /// The flattened stop list in `anchored.chunks` order (implicit chunk last): `(chunk position in
     /// anchored.chunks, stop index in that chunk)`.
@@ -1012,7 +1012,7 @@ impl App {
         let tour = self.guide_tour();
         if tour.is_empty() {
             if self.guide_loaded() {
-                self.set_message("guide: no stops to tour");
+                self.set_message("assisted review: no stops to tour");
             }
             return;
         }
@@ -1051,7 +1051,7 @@ impl App {
         }
     }
 
-    /// Move the cursor to a stop (docs/GUIDE.md). `Err(message)` when the stop cannot be shown.
+    /// Move the cursor to a stop (docs/ASSISTED-REVIEW.md). `Err(message)` when the stop cannot be shown.
     fn guide_land_on(
         &mut self,
         stop: &crate::guide::anchor::Stop,
@@ -1091,7 +1091,7 @@ impl App {
             } else {
                 self.align_after_jump();
             }
-            // Keep the chunk header block above the hunk header on screen (docs/GUIDE.md).
+            // Keep the chunk header block above the hunk header on screen (docs/ASSISTED-REVIEW.md).
             let mut top = line;
             while top > 0
                 && matches!(
@@ -1171,11 +1171,11 @@ impl App {
         true
     }
 
-    /// `a`: approve the current chunk, or unapprove it when it is already fully approved (docs/GUIDE.md).
+    /// `a`: approve the current chunk, or unapprove it when it is already fully approved (docs/ASSISTED-REVIEW.md).
     /// Marks hunks by idempotent insert of their review key, never through the `R` toggle. The cursor stays.
     pub fn guide_approve_current_chunk(&mut self) {
         let Some(ci) = self.guide_current_chunk() else {
-            self.set_warning("not in a guide chunk");
+            self.set_warning("not in a chunk");
             return;
         };
         let stops = self.guide.loaded.as_ref().unwrap().anchored.chunks[ci]
@@ -1261,7 +1261,7 @@ impl App {
             .is_some_and(|l| !l.anchored.chunks[chunk_pos].stops.is_empty())
     }
 
-    /// `:guide` and its subcommands (docs/GUIDE.md). Bare `:guide` toggles the Guide panel.
+    /// `:assisted` and its subcommands (docs/ASSISTED-REVIEW.md). Bare `:assisted` toggles the Guide panel.
     pub fn run_guide_command(&mut self, args: &str) {
         let args = args.trim();
         let (word, rest) = match args.split_once(char::is_whitespace) {
@@ -1271,13 +1271,13 @@ impl App {
         match (word, rest) {
             ("", _) => self.toggle_guide_panel(),
             ("load", path) if !path.is_empty() => self.load_guide(PathBuf::from(path)),
-            ("load", _) => self.set_warning("usage: :guide load <path>"),
+            ("load", _) => self.set_warning("usage: :assisted load <path>"),
             ("reload", "") => self.reload_guide(),
             ("off", "") => self.set_guide_decorations(false),
             ("on", "") => self.set_guide_decorations(true),
             ("findings", "") => self.toggle_guide_findings(),
             ("help", "") => {
-                // Like bare `:guide`: open the panel (the same warning without a guide), then show the help.
+                // Like bare `:assisted`: open the panel (the same warning without a guide), then show the help.
                 if self.input_mode != InputMode::Guide {
                     self.toggle_guide_panel();
                 }
@@ -1285,28 +1285,28 @@ impl App {
                     self.guide_panel_help(true);
                 }
             }
-            _ => self.set_warning(format!("unknown :guide command: {args}")),
+            _ => self.set_warning(format!("unknown :assisted command: {args}")),
         }
     }
 
-    /// `:guide findings`: hide or show the finding rows under their diff lines.
+    /// `:assisted findings`: hide or show the finding rows under their diff lines.
     fn toggle_guide_findings(&mut self) {
         if self.guide.path.is_none() {
-            self.set_warning("guide: none loaded (use :guide load <path>)");
+            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
             return;
         }
         self.guide.findings_visible = !self.guide.findings_visible;
         self.after_guide_anchor_change();
         self.set_message(if self.guide.findings_visible {
-            "guide: findings shown"
+            "assisted review: findings shown"
         } else {
-            "guide: findings hidden"
+            "assisted review: findings hidden"
         });
     }
 
     fn set_guide_decorations(&mut self, on: bool) {
         if self.guide.path.is_none() {
-            self.set_warning("guide: none loaded (use :guide load <path>)");
+            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
             return;
         }
         self.guide.decorations = on;
@@ -1318,10 +1318,10 @@ impl App {
     pub fn guide_status_text(&self) -> Option<String> {
         self.guide.path.as_ref()?;
         if !self.guide.decorations {
-            return Some("guide off".to_string());
+            return Some("assisted off".to_string());
         }
         let Some(loaded) = &self.guide.loaded else {
-            return Some("guide error".to_string());
+            return Some("assisted error".to_string());
         };
         let (approved, total) = self.guide_approved_counts();
         let tour = self.guide_tour();
@@ -1338,12 +1338,12 @@ impl App {
                     None => "?",
                 };
                 format!(
-                    "guide {id} {}/{} \u{b7} {risk} \u{b7} {approved}/{total} approved",
+                    "assisted {id} {}/{} \u{b7} {risk} \u{b7} {approved}/{total} approved",
                     si + 1,
                     chunk.stops.len()
                 )
             }
-            None => format!("guide \u{b7} not in a chunk \u{b7} {approved}/{total} approved"),
+            None => format!("assisted \u{b7} not in a chunk \u{b7} {approved}/{total} approved"),
         };
         let unanchored = loaded.anchored.unanchored.len();
         if unanchored > 0 {
@@ -1353,13 +1353,13 @@ impl App {
     }
 }
 
-// ---- Guide panel (docs/GUIDE.md) ----
+// ---- Guide panel (docs/ASSISTED-REVIEW.md) ----
 
 const PANEL_LABEL_W: usize = 10;
 const PANEL_RISK_W: usize = 12;
 const PANEL_HUNKS_W: usize = 8;
 
-/// One line of the fixed "How this works" copy (SPEC A4). Not read from the guide file.
+/// One line of the fixed "How does this work?" copy (SPEC A4). Not read from the guide file.
 enum HelpLine {
     /// Section label (`HELP_HEADINGS`).
     Heading(&'static str),
@@ -1370,22 +1370,60 @@ enum HelpLine {
 }
 
 /// The help section labels; the panel renderer styles a row with exactly one of these as a section label.
-pub const HELP_HEADINGS: [&str; 5] = [
-    "Why a guide",
-    "Where the guide comes from",
+pub const HELP_HEADINGS: [&str; 7] = [
+    "Trust calibration",
+    "The approach",
+    "Where it comes from",
+    "Terms",
     "Reading it",
     "Workflow",
     "Keys",
 ];
 
 const HELP_COPY: &[HelpLine] = &[
-    HelpLine::Heading("Why a guide"),
+    HelpLine::Heading("Trust calibration"),
     HelpLine::Para(
-        "A change written by an AI agent shows every line with the same confidence, and asking the agent afterwards which parts it was unsure about is unreliable. A guide points your review effort at the parts most likely to be wrong, and says why. The approach is trust calibration, from the paper Trust-Calibrated Code Review (Lund University and JetBrains Research, 2026).",
+        "A change written by an AI agent shows every line with the same confidence, and the agent cannot reliably say afterwards which parts it was unsure about. Reviewers then read every line with the same care, which is slow, or skim, which misses the risky parts. Trust calibration means spending review effort in proportion to the risk of each part of the change: read the risky parts closely, check the routine parts quickly, and know which is which before you start. The idea comes from the paper Trust-Calibrated Code Review (Lund University and JetBrains Research, 2026).",
     ),
-    HelpLine::Heading("Where the guide comes from"),
+    HelpLine::Heading("The approach"),
     HelpLine::Para(
-        "tuicr only displays the guide; it never runs a model. A coding agent writes it with the tuicr-guide skill, and any other tool can write the format (docs/GUIDE.md). The agent that made the change may add the task, a summary, a walkthrough and claims about its work. A separate AI review, which never saw that conversation, splits the diff into chunks, rates each chunk's risk with reasons, lists findings and checks the claims.",
+        "Assisted review goes from the whole change down to single lines. First an overview: what the change is for, what it touches, and what the AI review did not check. Then the change split into chunks, each with a risk rating and the reasons for it, so you can decide where to spend time before you read any code. Then the code itself, chunk by chunk, with the AI review's findings under the lines they refer to. Ratings and findings are a second model's opinion, not a verdict: they tell you where to look first, never what to conclude. Every hunk stays on the tour, including the ones no chunk covers.",
+    ),
+    HelpLine::Heading("Where it comes from"),
+    HelpLine::Para(
+        "tuicr only displays the assisted-review file; it never runs a model. A coding agent writes the file with the tuicr-assisted-trust-calibration skill, and any other tool can write the format (docs/ASSISTED-REVIEW.md). The agent that made the change may add the task, a summary, a walkthrough and claims about its work. A separate AI review, which never saw that conversation, splits the diff into chunks, rates each chunk's risk with reasons, lists findings and checks the claims.",
+    ),
+    HelpLine::Heading("Terms"),
+    HelpLine::Row(
+        "Hunk",
+        "a block of changed lines in one file, with the unchanged lines around it; its header row starts with @@. R marks it reviewed.",
+        13,
+    ),
+    HelpLine::Row(
+        "Chunk",
+        "one logical part of the change: the hunks, possibly in several files, that belong together (C1, C2, \u{2026}).",
+        13,
+    ),
+    HelpLine::Row(
+        "Stop",
+        "one hunk of a chunk; the tour moves stop by stop.",
+        13,
+    ),
+    HelpLine::Row(
+        "Tour",
+        "the chunks in reading order, then \"Not in any chunk\" (\u{2014}) for the hunks no chunk covers.",
+        13,
+    ),
+    HelpLine::Row(
+        "AI review",
+        "a second model that reviews the change without seeing how it was made.",
+        13,
+    ),
+    HelpLine::Row("Author", "the agent that made the change.", 13),
+    HelpLine::Row(
+        "Approve",
+        "a on any hunk of a chunk marks all its hunks reviewed at once; a again undoes it.",
+        13,
     ),
     HelpLine::Heading("Reading it"),
     HelpLine::Row(
@@ -1417,14 +1455,18 @@ const HELP_COPY: &[HelpLine] = &[
         "Read the summary, then walk the chunks in order with > and <. Hunks outside every chunk form the last stop, so nothing in the diff is skipped. Comment with c, copy a finding into your own comment with p, and approve a chunk with a when you are done with it. :wq saves the review.",
     ),
     HelpLine::Heading("Keys"),
-    HelpLine::Row("> / <", "next / previous stop", 17),
-    HelpLine::Row("a", "approve the chunk; again to undo", 17),
-    HelpLine::Row("f / F", "next / previous finding", 17),
-    HelpLine::Row("p", "copy the finding into a comment", 17),
-    HelpLine::Row("<leader>g", "open / close this panel", 17),
-    HelpLine::Row(":guide findings", "show / hide finding rows", 17),
-    HelpLine::Row(":guide off / on", "plain diff / guide back", 17),
-    HelpLine::Row(":guide reload", "re-read the guide file", 17),
+    HelpLine::Row("> / <", "next / previous stop", 20),
+    HelpLine::Row("a", "approve the chunk; again to undo", 20),
+    HelpLine::Row("f / F", "next / previous finding", 20),
+    HelpLine::Row("p", "copy the finding into a comment", 20),
+    HelpLine::Row("<leader>o", "open / close this panel", 20),
+    HelpLine::Row(":assisted findings", "show / hide finding rows", 20),
+    HelpLine::Row(
+        ":assisted off / on",
+        "plain diff / assisted review back",
+        20,
+    ),
+    HelpLine::Row(":assisted reload", "re-read the file", 20),
 ];
 
 /// `text` word-wrapped after `prefix` (first row) and `indent` spaces (later rows), at most `max_rows` rows,
@@ -1465,7 +1507,7 @@ fn wrap_block(
     rows
 }
 
-/// The one on-screen name for a source (docs/GUIDE.md); the guide format keeps `"judge"`.
+/// The one on-screen name for a source (docs/ASSISTED-REVIEW.md); the guide format keeps `"judge"`.
 pub(crate) fn source_label(source: &crate::guide::model::Source) -> &'static str {
     use crate::guide::model::Source;
     match source {
@@ -1530,12 +1572,12 @@ fn finding_counts<'a>(levels: impl Iterator<Item = &'a crate::guide::model::Find
 }
 
 impl App {
-    /// Open the panel when closed, close it when open (`;g`, bare `:guide`).
+    /// Open the panel when closed, close it when open (`;o`, bare `:assisted`).
     pub fn toggle_guide_panel(&mut self) {
         if self.input_mode == InputMode::Guide {
             self.close_guide_panel();
         } else if !self.guide_loaded() {
-            self.set_warning("guide: none loaded (use :guide load <path>)");
+            self.set_warning("assisted review: none loaded (use :assisted load <path>)");
         } else if self.input_mode == InputMode::Normal {
             self.open_guide_panel();
         }
@@ -1574,7 +1616,7 @@ impl App {
     pub fn handle_guide_panel_action(&mut self, action: crate::input::Action) {
         use crate::input::Action;
         match action {
-            // `>` closes the panel and continues the tour (docs/GUIDE.md).
+            // `>` closes the panel and continues the tour (docs/ASSISTED-REVIEW.md).
             Action::Guide(crate::input::GuideAction::NextStop) => {
                 self.close_guide_panel();
                 self.guide_next_stop();
@@ -1606,7 +1648,7 @@ impl App {
         self.guide.panel_follow = true;
     }
 
-    /// `?` in the panel (and `:guide help`): expand "How this works", select its row and put it at the top; with
+    /// `?` in the panel (and `:assisted help`): expand "How does this work?", select its row and put it at the top; with
     /// `keep_open` false and the section already open, collapse it instead.
     fn guide_panel_help(&mut self, keep_open: bool) {
         let help = PanelSection::Help;
@@ -1664,7 +1706,7 @@ impl App {
             return;
         };
         if stops.is_empty() {
-            self.set_message("guide: no stops in this chunk");
+            self.set_message("assisted review: no stops in this chunk");
             return;
         }
         let si = stops
@@ -1761,7 +1803,7 @@ impl App {
             .and_then(|p| p.model.as_deref())
             .filter(|m| !m.trim().is_empty())
             .unwrap_or("unknown model");
-        let mut left = format!(" Guide \u{b7} AI review by {model}");
+        let mut left = format!(" Overview \u{b7} AI review by {model}");
         // HH:MM of `created_at` (ISO 8601: the text after the `T`).
         if let Some(hhmm) = producer
             .and_then(|p| p.created_at.as_deref())
@@ -1786,7 +1828,7 @@ impl App {
         }
     }
 
-    /// The panel body, top to bottom (docs/GUIDE.md). Pure; every row fits `width` cells.
+    /// The panel body, top to bottom (docs/ASSISTED-REVIEW.md). Pure; every row fits `width` cells.
     pub fn guide_panel_rows(&self, width: usize) -> Vec<PanelRow> {
         use crate::guide::model::{CheckResult, Level};
         use unicode_width::UnicodeWidthStr;
@@ -1808,12 +1850,12 @@ impl App {
                 rows.push(PanelRow { text, target: None });
             }
         };
-        // "How this works": the first section, collapsed to one row by default.
+        // "How does this work?": the first section, collapsed to one row by default.
         let help_open = self.guide.panel_expanded.contains(&PanelSection::Help);
         rows.push(PanelRow {
             text: fit_cells(
                 &format!(
-                    "{} How this works  ?",
+                    "{} How does this work?  ?",
                     if help_open { '\u{25be}' } else { '\u{25b8}' }
                 ),
                 w,

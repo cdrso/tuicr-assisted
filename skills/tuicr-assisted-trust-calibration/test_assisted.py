@@ -1,4 +1,4 @@
-"""Tests for guide.py. Run: python3 -I skills/tuicr-guide/test_guide.py (hermetic: throwaway repos, no user git config)."""
+"""Tests for assisted.py. Run: python3 -I skills/tuicr-assisted-trust-calibration/test_assisted.py (hermetic: throwaway repos, no user git config)."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script directory from sys.path
 
-GUIDE_PY = HERE / "guide.py"
+ASSISTED_PY = HERE / "assisted.py"
 EXAMPLE = HERE / "examples" / "basic.json"
 
 GIT_ENV = dict(
@@ -41,7 +41,7 @@ def init(d):
 
 def cli(*args):
     p = subprocess.run(
-        [sys.executable, "-I", str(GUIDE_PY), *args], env=GIT_ENV, capture_output=True, text=True, stdin=subprocess.DEVNULL
+        [sys.executable, "-I", str(ASSISTED_PY), *args], env=GIT_ENV, capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
     return p.returncode, p.stdout, p.stderr
 
@@ -86,9 +86,9 @@ class Base(unittest.TestCase):
         git(self.repo, "commit", "-qm", "base")
         write(self.repo / "a.txt", "alpha\nBETA\ngamma\ndelta\n")
 
-    def guide(self, **over):
+    def assisted(self, **over):
         g = {
-            "guide_version": 1,
+            "assisted_version": 1,
             "chunks": [
                 {
                     "id": "C1",
@@ -101,13 +101,13 @@ class Base(unittest.TestCase):
         g.update(over)
         return g
 
-    def write_guide(self, g):
-        p = self.dir / "guide.json"
+    def write_assisted(self, g):
+        p = self.dir / "assisted.json"
         p.write_text(json.dumps(g))
         return p
 
     def check(self, g, *extra, target=True):
-        p = self.write_guide(g)
+        p = self.write_assisted(g)
         args = ["check", str(p)]
         if target:
             args += ["--repo", str(self.repo), "-w"]
@@ -115,7 +115,7 @@ class Base(unittest.TestCase):
         return rc, (json.loads(out) if out.strip() else None), err
 
 
-class TestGuide(Base):
+class TestAssisted(Base):
     def test_numbered_diff_line_numbers(self):
         self.a_txt_repo()
         rc, out, err = cli("numbered-diff", "--repo", str(self.repo), "-w")
@@ -127,7 +127,7 @@ class TestGuide(Base):
 
     def test_check_flags_lines_not_in_diff(self):
         self.a_txt_repo()
-        g = self.guide()
+        g = self.assisted()
         g["chunks"][0]["ranges"] = [{"file": "a.txt", "start": 40, "end": 41}]
         rc, rep, _ = self.check(g)
         self.assertEqual(rc, 1)
@@ -135,14 +135,14 @@ class TestGuide(Base):
 
     def test_check_flags_unknown_file(self):
         self.a_txt_repo()
-        g = self.guide()
+        g = self.assisted()
         g["chunks"][0]["ranges"] = [{"file": "nope.txt", "start": 1, "end": 1}]
         rc, rep, _ = self.check(g)
         self.assertEqual(rc, 1)
         self.assertTrue(any("file not in diff" in e["message"] for e in rep["errors"]), rep)
 
     def test_check_rejects_bad_enum(self):
-        g = self.guide()
+        g = self.assisted()
         g["chunks"][0]["risk"]["level"] = "critical"
         rc, rep, _ = self.check(g, target=False)
         self.assertEqual(rc, 1)
@@ -150,16 +150,16 @@ class TestGuide(Base):
 
     def test_check_fix_fills_anchor_text(self):
         self.a_txt_repo()
-        p = self.write_guide(self.guide())
+        p = self.write_assisted(self.assisted())
         rc, out, err = cli("check", str(p), "--repo", str(self.repo), "-w", "--fix")
         self.assertEqual(rc, 0, out + err)
         fixed = json.loads(p.read_text())
         self.assertEqual(fixed["chunks"][0]["ranges"][0]["anchor_text"], "BETA")
-        self.assertEqual([f.name for f in self.dir.iterdir() if f.name != "repo"], ["guide.json"])
+        self.assertEqual([f.name for f in self.dir.iterdir() if f.name != "repo"], ["assisted.json"])
 
     def test_check_stale_anchor_text_is_error(self):
         self.a_txt_repo()
-        g = self.guide()
+        g = self.assisted()
         g["chunks"][0]["ranges"][0]["anchor_text"] = "beta"
         rc, rep, _ = self.check(g)
         self.assertEqual(rc, 1)
@@ -167,7 +167,7 @@ class TestGuide(Base):
 
     def test_check_warns_split_hunk(self):
         self.a_txt_repo()
-        g = self.guide()
+        g = self.assisted()
         g["chunks"] = [
             {"id": "C1", "title": "one", "ranges": [{"file": "a.txt", "start": 1, "end": 1}]},
             {"id": "C2", "title": "two", "ranges": [{"file": "a.txt", "start": 3, "end": 3}]},
@@ -177,13 +177,13 @@ class TestGuide(Base):
         self.assertTrue(any("hunk split across C1, C2" in w["message"] for w in rep["warnings"]), rep)
 
     def test_check_warns_unknown_field(self):
-        g = self.guide(colour=1)
+        g = self.assisted(colour=1)
         rc, rep, _ = self.check(g, target=False)
         self.assertEqual(rc, 0, rep)
         self.assertTrue(any("unknown field colour" in w["message"] for w in rep["warnings"]), rep)
 
     def test_check_requires_risk_source(self):
-        g = self.guide()
+        g = self.assisted()
         del g["chunks"][0]["risk"]["source"]
         g["chunks"][0]["confidence"] = {"level": "low"}
         rc, rep, _ = self.check(g, target=False)
@@ -193,7 +193,7 @@ class TestGuide(Base):
         self.assertIn(("chunks[0].confidence.source", "required"), errs)
 
     def test_check_rejects_end_without_start(self):
-        g = self.guide()
+        g = self.assisted()
         g["chunks"][0]["ranges"] = [{"file": "a.txt", "end": 3}]
         rc, rep, _ = self.check(g, target=False)
         self.assertEqual(rc, 1)
@@ -203,7 +203,7 @@ class TestGuide(Base):
         self.assertEqual(rc, 0, rep)
 
     def test_check_requires_finding_file_and_line(self):
-        g = self.guide(findings=[{"id": "F1", "level": "review", "title": "t"}])
+        g = self.assisted(findings=[{"id": "F1", "level": "review", "title": "t"}])
         rc, rep, _ = self.check(g, target=False)
         self.assertEqual(rc, 1)
         errs = [(e["where"], e["message"]) for e in rep["errors"]]
@@ -211,7 +211,7 @@ class TestGuide(Base):
         self.assertIn(("findings[0].line", "required"), errs)
 
     def test_check_warns_missing_chunk_title(self):
-        g = self.guide()
+        g = self.assisted()
         del g["chunks"][0]["title"]
         g["chunks"].append({"id": "C2", "title": "", "ranges": [{"file": "a.txt"}]})
         rc, rep, _ = self.check(g, target=False)
@@ -253,13 +253,13 @@ class TestGuide(Base):
     def untracked_repo(self):
         self.a_txt_repo()
         write(self.repo / "new.py", "def f():\n    return 1\n")
-        g = self.guide()
+        g = self.assisted()
         g["chunks"].append({"id": "C2", "title": "New file", "ranges": [{"file": "new.py", "side": "new", "start": 1,
                                                                           "end": 2}]})
         return g
 
     def test_worktree_includes_untracked_files_like_tuicr(self):
-        # tuicr's include_untracked defaults to true, so a -w guide must cover the change's new files.
+        # tuicr's include_untracked defaults to true, so a -w assisted-review file must cover the change's new files.
         g = self.untracked_repo()
         rc, out, err = cli("facts", "--repo", str(self.repo), "-w")
         self.assertEqual(rc, 0, err)
@@ -281,14 +281,14 @@ class TestGuide(Base):
         self.assertIn("file not in diff", json.dumps(rep), (rep, err))
 
     def test_show_lists_tour_in_order(self):
-        g = self.guide(task="t", summary="s")
+        g = self.assisted(task="t", summary="s")
         g["chunks"][0]["ranges"] = [{"file": "a.txt", "start": 2, "end": 4}]
         g["chunks"].append({"id": "C2", "title": "Second", "ranges": [{"file": "b.txt"}]})
         g["findings"] = [
             {"id": "F1", "level": "attention", "title": "Boom", "file": "a.txt", "line": 2,
              "failure_scenario": "it panics"}
         ]
-        p = self.write_guide(g)
+        p = self.write_assisted(g)
         rc, out, err = cli("show", str(p))
         self.assertEqual(rc, 0, err)
         self.assertLess(out.index("C1 · "), out.index("C2 · "))
@@ -301,14 +301,14 @@ class TestGuide(Base):
             self.assertNotIn(bad, out.lower())
 
     def test_show_uses_ai_review_label(self):
-        g = self.guide(task="t", summary="s")
+        g = self.assisted(task="t", summary="s")
         g["producer"] = {"name": "judge", "model": "m"}
         g["judge_limits"] = ["no tests"]
         g["walkthrough"], g["walkthrough_source"] = "w", "judge"
         g["chunks"][0]["rationale"], g["chunks"][0]["rationale_source"] = "why", "judge"
         g["findings"] = [{"id": "F1", "level": "review", "title": "T", "file": "a.txt", "line": 2,
                           "source": "judge", "category": "claim"}]
-        rc, out, err = cli("show", str(self.write_guide(g)))
+        rc, out, err = cli("show", str(self.write_assisted(g)))
         self.assertEqual(rc, 0, err)
         self.assertNotIn("judge", out.lower())
         for want in ("risk H (AI review)", "(AI review, claim)", "Not checked by the AI review:",
@@ -336,7 +336,7 @@ class TestMerge(Base):
         self.facts_p.write_text(out)
         j = judge if judge is not None else {
             "walkthrough": "judge says",
-            "chunks": self.guide()["chunks"],
+            "chunks": self.assisted()["chunks"],
             "files": [{"path": "a.txt", "examined": True}],
             "findings": [],
             "judge_limits": ["limit"],
@@ -360,12 +360,12 @@ class TestMerge(Base):
     def test_merge_author_fields_and_walkthrough_source(self):
         self.setup_merge(author={"task": "t", "summary": "s", "claims": ["c"], "walkthrough": "author says"})
         g, out = self.merge(with_author=True, scope="range")
-        self.assertEqual(g["guide_version"], 1)
+        self.assertEqual(g["assisted_version"], 1)
         self.assertEqual(g["target"], {"vcs": "git", "scope": "range"})
         self.assertEqual((g["task"], g["summary"], g["claims"]), ("t", "s", ["c"]))
         self.assertEqual((g["walkthrough"], g["walkthrough_source"]), ("author says", "author"))
         self.assertEqual(g["judge_limits"], ["limit"])
-        self.assertEqual(g["producer"]["name"], "tuicr-guide")
+        self.assertEqual(g["producer"]["name"], "tuicr-assisted-trust-calibration")
         self.assertEqual(g["producer"]["model"], "claude-sonnet-5-5")
         self.assertRegex(g["producer"]["created_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertGreater(g["producer"]["duration_s"], 0)

@@ -368,7 +368,7 @@ mod tests {
     }
 }
 
-/// Heat-scale colour per risk level (docs/GUIDE.md): red, orange, yellow; no green (green means added/reviewed). // guide:
+/// Heat-scale colour per risk level (docs/ASSISTED-REVIEW.md): red, orange, yellow; no green (green means added/reviewed). // guide:
 fn guide_heat(theme: &Theme, level: Option<&crate::guide::model::Level>) -> Color {
     use crate::guide::model::Level;
     use crate::theme::blend;

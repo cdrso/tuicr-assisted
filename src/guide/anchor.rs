@@ -1,4 +1,4 @@
-//! Anchoring a guide to the current diff (docs/GUIDE.md). Pure function, keyed by
+//! Anchoring a guide to the current diff (docs/ASSISTED-REVIEW.md). Pure function, keyed by
 //! display path and line numbers, never by file index.
 
 use std::collections::{HashMap, HashSet};
@@ -157,7 +157,7 @@ fn span(path: &str, start: Option<u32>, end: Option<u32>) -> String {
     }
 }
 
-/// Anchor `guide` to `files` (docs/GUIDE.md). Linear in hunks plus ranges.
+/// Anchor `guide` to `files` (docs/ASSISTED-REVIEW.md). Linear in hunks plus ranges.
 pub fn anchor(guide: &Guide, files: &[DiffFile]) -> Anchored {
     let mut by_path: HashMap<&Path, &DiffFile> = HashMap::new();
     for f in files {
@@ -356,7 +356,7 @@ mod tests {
             )])],
         );
         msg.is_commit_message = true;
-        let g = parse_guide(r#"{"guide_version":1,"chunks":[]}"#)
+        let g = parse_guide(r#"{"assisted_version":1,"chunks":[]}"#)
             .unwrap()
             .guide;
         let out = anchor(&g, &[msg, a()]);
@@ -367,7 +367,7 @@ mod tests {
 
     fn guide(chunks: &[&str], findings: &str) -> Guide {
         let json = format!(
-            r#"{{"guide_version":1,"chunks":[{}],"findings":[{findings}]}}"#,
+            r#"{{"assisted_version":1,"chunks":[{}],"findings":[{findings}]}}"#,
             chunks.join(",")
         );
         parse_guide(&json)

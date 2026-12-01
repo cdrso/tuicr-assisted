@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# In a guided review, an approved hunk collapses under its `┄ ✓ C1 …` chunk row. `Enter` on that chunk row opens the
+# In an assisted review, an approved hunk collapses under its `┄ ✓ C1 …` chunk row. `Enter` on that chunk row opens the
 # hunk (body and its `↓` row back, still approved), as `Enter` on its `✓ @@` row does; the chunk row is the first row
 # of the stop, so it is where readers press it. Found by the user on a real review.
 import json
@@ -19,15 +19,15 @@ def main(s: Scenario) -> None:
     for i, w in ((10, "ten"), (100, "hundred")):
         lines[i - 1] = f"row {w} CHANGED"
     repos.write(many, "\n".join(lines))
-    guide = s.dir / "guide.json"
-    guide.write_text(json.dumps({"guide_version": 1, "chunks": [
+    assisted = s.dir / "assisted.json"
+    assisted.write_text(json.dumps({"assisted_version": 1, "chunks": [
         {"id": "C1", "title": "Ten", "ranges": [{"file": "many.txt", "side": "new", "start": 10, "end": 10}]},
         {"id": "C2", "title": "Hundred", "ranges": [{"file": "many.txt", "side": "new", "start": 100, "end": 100}]},
     ]}))
 
-    tui = s.start("-w", "--guide", str(guide), cwd=repo)
+    tui = s.start("-w", "--assisted", str(assisted), cwd=repo)
     tui.wait_for("model opinions").keys("Escape").wait_gone("model opinions")
-    tui.keys(">").wait_for("guide C1 1/1")
+    tui.keys(">").wait_for("assisted C1 1/1")
     tui.keys("a").wait_for("approved C1").wait_gone("row ten CHANGED")
     tui.wait_for(r"▶ +✓ @@ -7,7 \+7,7 @@").reject(r"↓ expand")  # its own `↓` row is gone
     tui.keys("k").wait_for(r"▶ +┄ ✓ C1 · Ten")  # the cursor on the chunk row

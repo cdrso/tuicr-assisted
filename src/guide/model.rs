@@ -1,4 +1,4 @@
-//! Guide format v1 types and `parse_guide` (docs/GUIDE.md). Pure data, no UI.
+//! Guide format v1 types and `parse_guide` (docs/ASSISTED-REVIEW.md). Pure data, no UI.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -184,7 +184,7 @@ pub struct Finding {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Guide {
-    pub guide_version: u32,
+    pub assisted_version: u32,
     #[serde(default)]
     pub producer: Option<Producer>,
     #[serde(default)]
@@ -257,28 +257,28 @@ pub fn parse_guide(json: &str) -> Result<ParsedGuide, GuideError> {
         serde_json::from_str(json).map_err(|e| GuideError(format!("invalid JSON: {e}")))?;
     // Check the version first so a future format gets the version message,
     // not a confusing missing-field error.
-    match value.get("guide_version").and_then(|v| v.as_u64()) {
+    match value.get("assisted_version").and_then(|v| v.as_u64()) {
         Some(v) if v == u64::from(GUIDE_VERSION) => {}
         Some(v) => {
             return err(format!(
-                "guide_version {v} is not supported (expected {GUIDE_VERSION})"
+                "assisted_version {v} is not supported (expected {GUIDE_VERSION})"
             ));
         }
-        None => return err("guide_version is required and must be a number".to_string()),
+        None => return err("assisted_version is required and must be a number".to_string()),
     }
     let mut guide: Guide = serde_json::from_value(value).map_err(|e| GuideError(e.to_string()))?;
     let mut warnings = Vec::new();
 
     if guide.chunks.len() > MAX_CHUNKS {
         warnings.push(format!(
-            "guide has {} chunks; showing the first {MAX_CHUNKS}",
+            "the file has {} chunks; showing the first {MAX_CHUNKS}",
             guide.chunks.len()
         ));
         guide.chunks.truncate(MAX_CHUNKS);
     }
     if guide.findings.len() > MAX_FINDINGS {
         warnings.push(format!(
-            "guide has {} findings; showing the first {MAX_FINDINGS}",
+            "the file has {} findings; showing the first {MAX_FINDINGS}",
             guide.findings.len()
         ));
         guide.findings.truncate(MAX_FINDINGS);
@@ -363,13 +363,15 @@ mod tests {
     }
 
     fn one_chunk(range: &str) -> String {
-        format!(r#"{{"guide_version":1,"chunks":[{{"id":"C1","title":"t","ranges":[{range}]}}]}}"#)
+        format!(
+            r#"{{"assisted_version":1,"chunks":[{{"id":"C1","title":"t","ranges":[{range}]}}]}}"#
+        )
     }
 
     #[test]
     fn parses_minimal_guide() {
-        let p = ok(r#"{"guide_version":1,"chunks":[]}"#);
-        assert_eq!(p.guide.guide_version, 1);
+        let p = ok(r#"{"assisted_version":1,"chunks":[]}"#);
+        assert_eq!(p.guide.assisted_version, 1);
         assert!(p.guide.chunks.is_empty());
         assert!(p.guide.findings.is_empty());
         assert!(p.warnings.is_empty());
@@ -377,22 +379,22 @@ mod tests {
 
     #[test]
     fn rejects_wrong_version() {
-        let m = bad(r#"{"guide_version":2,"chunks":[]}"#);
+        let m = bad(r#"{"assisted_version":2,"chunks":[]}"#);
         assert!(
-            m.contains("guide_version 2 is not supported (expected 1)"),
+            m.contains("assisted_version 2 is not supported (expected 1)"),
             "{m}"
         );
     }
 
     #[test]
     fn rejects_missing_chunks() {
-        let m = bad(r#"{"guide_version":1}"#);
+        let m = bad(r#"{"assisted_version":1}"#);
         assert!(m.contains("chunks"), "{m}");
     }
 
     #[test]
     fn rejects_duplicate_chunk_ids() {
-        let m = bad(r#"{"guide_version":1,"chunks":[
+        let m = bad(r#"{"assisted_version":1,"chunks":[
             {"id":"C1","title":"a","ranges":[{"file":"a"}]},
             {"id":"C1","title":"b","ranges":[{"file":"b"}]}]}"#);
         assert!(m.contains(r#"duplicate chunk id "C1""#), "{m}");
@@ -400,7 +402,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_ranges() {
-        let m = bad(r#"{"guide_version":1,"chunks":[{"id":"C1","title":"a","ranges":[]}]}"#);
+        let m = bad(r#"{"assisted_version":1,"chunks":[{"id":"C1","title":"a","ranges":[]}]}"#);
         assert!(m.contains("chunks[0] (C1) has no ranges"), "{m}");
     }
 
@@ -443,7 +445,7 @@ mod tests {
 
     #[test]
     fn finding_end_line_defaults_to_line() {
-        let p = ok(r#"{"guide_version":1,"chunks":[],"findings":[
+        let p = ok(r#"{"assisted_version":1,"chunks":[],"findings":[
             {"id":"F1","level":"attention","title":"t","file":"a","line":17}]}"#);
         let f = &p.guide.findings[0];
         assert_eq!(f.end_line, Some(17));
@@ -453,14 +455,14 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_ignored() {
-        let p = ok(r#"{"guide_version":1,"chunks":[],"future":{"x":1}}"#);
+        let p = ok(r#"{"assisted_version":1,"chunks":[],"future":{"x":1}}"#);
         assert!(p.guide.chunks.is_empty());
     }
 
     #[test]
     fn bad_enum_is_an_error_naming_the_value() {
         let m = bad(
-            r#"{"guide_version":1,"chunks":[{"id":"C1","title":"a","ranges":[{"file":"a"}],
+            r#"{"assisted_version":1,"chunks":[{"id":"C1","title":"a","ranges":[{"file":"a"}],
             "risk":{"level":"critical","source":"judge"}}]}"#,
         );
         assert!(m.contains("critical"), "{m}");
@@ -468,7 +470,7 @@ mod tests {
 
     #[test]
     fn depends_on_unknown_or_later_chunk_warns() {
-        let p = ok(r#"{"guide_version":1,"chunks":[
+        let p = ok(r#"{"assisted_version":1,"chunks":[
             {"id":"C1","title":"a","ranges":[{"file":"a"}],"depends_on":["C2","C9"]},
             {"id":"C2","title":"b","ranges":[{"file":"b"}],"depends_on":["C1"]}]}"#);
         assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
@@ -481,20 +483,23 @@ mod tests {
         let chunks: Vec<String> = (0..201)
             .map(|i| format!(r#"{{"id":"C{i}","title":"t","ranges":[{{"file":"a"}}]}}"#))
             .collect();
-        let json = format!(r#"{{"guide_version":1,"chunks":[{}]}}"#, chunks.join(","));
+        let json = format!(
+            r#"{{"assisted_version":1,"chunks":[{}]}}"#,
+            chunks.join(",")
+        );
         let p = ok(&json);
         assert_eq!(p.guide.chunks.len(), 200);
         assert!(
             p.warnings
-                .contains(&"guide has 201 chunks; showing the first 200".to_string()),
+                .contains(&"the file has 201 chunks; showing the first 200".to_string()),
             "{:?}",
             p.warnings
         );
     }
 
     const FORMAT_EXAMPLE: &str = r#"{
-  "guide_version": 1,
-  "producer": { "name": "tuicr-guide", "model": "claude-sonnet-5-5",
+  "assisted_version": 1,
+  "producer": { "name": "tuicr-assisted-trust-calibration", "model": "claude-sonnet-5-5",
                 "created_at": "2026-11-30T13:40:00Z", "duration_s": 74 },
   "target": { "vcs": "git", "scope": "worktree" },
   "task": "Batch-insert records in one transaction",

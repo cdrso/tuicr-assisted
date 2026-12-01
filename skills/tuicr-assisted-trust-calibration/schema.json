@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "tuicr-review-guide-v1",
-  "title": "tuicr review guide, version 1 (documentation only; guide.py check is the validator; see docs/GUIDE.md)",
+  "$id": "tuicr-assisted-review-v1",
+  "title": "tuicr assisted-review file, version 1 (documentation only; assisted.py check is the validator; see docs/ASSISTED-REVIEW.md)",
   "type": "object",
-  "required": ["guide_version", "chunks"],
+  "required": ["assisted_version", "chunks"],
   "properties": {
-    "guide_version": {"const": 1},
+    "assisted_version": {"const": 1},
     "producer": {"type": "object", "properties": {"name": {"type": "string"}, "model": {"type": "string"}, "created_at": {"type": "string"}, "duration_s": {"type": "number"}}},
     "target": {"type": "object", "properties": {"vcs": {"type": "string"}, "scope": {"type": "string"}}},
     "task": {"type": "string"},

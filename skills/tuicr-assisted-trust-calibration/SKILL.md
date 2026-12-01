@@ -1,11 +1,11 @@
 ---
-name: tuicr-guide
-description: Build a review guide (ordered chunks, risk with reasons, overview, independent AI-review findings) for a code change and show it in tuicr. Use when the user asks for a review guide, a guided review, or this skill by name, for uncommitted changes or a commit range, typically right after an agent finished a change.
+name: tuicr-assisted-trust-calibration
+description: Build an assisted-review file (ordered chunks, risk with reasons, overview, independent AI-review findings) for a code change and show it in tuicr. Use when the user asks for an assisted review, a trust-calibrated review, a review guide, or this skill by name, for uncommitted changes or a commit range, typically right after an agent finished a change.
 ---
 
-# tuicr-guide
+# tuicr-assisted-trust-calibration
 
-Produces a guide JSON (format: `docs/GUIDE.md`) that tells a human reviewer where to look first and why. An
+Produces an assisted-review JSON file (format: `docs/ASSISTED-REVIEW.md`) that tells a human reviewer where to look first and why. An
 independent AI review (the judge, run in a fresh context) assesses the diff; you never review it yourself. Judge
 output is a model's opinion, not a verdict.
 
@@ -24,23 +24,23 @@ on what your agent can do, it states the requirement rather than a tool name.
 1. **Locate the tools.** Resolve through the skill directory's real path, never the cwd:
    ```bash
    SKILL_DIR=$(realpath <skill directory>)   # the directory that contains this SKILL.md
-   GUIDE_PY="$SKILL_DIR/guide.py"; JUDGE_MD="$SKILL_DIR/judge.md"
+   ASSISTED_PY="$SKILL_DIR/assisted.py"; JUDGE_MD="$SKILL_DIR/judge.md"
    ```
-   Run everything as `python3 -I "$GUIDE_PY" ...`. Record `START=$(date +%s)`.
+   Run everything as `python3 -I "$ASSISTED_PY" ...`. Record `START=$(date +%s)`.
 
 2. **Resolve repo and target.** Repo = the git repo root of the user's request or cwd (ask if ambiguous). Target
    `-w` (uncommitted changes, the default) or `-r A..B` if the user gave a range. With `-w`, untracked files that are
    not ignored are part of the change, as in tuicr by default. If tuicr's config sets `include_untracked = false`
    (`${XDG_CONFIG_HOME:-$HOME/.config}/tuicr/config.toml`), add `--no-untracked` to `facts`, `numbered-diff` and
    `check`. Use the same repo and target in every command below.
-   Work dir: `OUT=${TMPDIR:-/tmp}/tuicr-guide; mkdir -p "$OUT"`; name = `basename` of the repo root.
+   Work dir: `OUT=${TMPDIR:-/tmp}/tuicr-assisted; mkdir -p "$OUT"`; name = `basename` of the repo root.
 
 3. **Gather facts and the diff.**
    ```bash
-   python3 -I "$GUIDE_PY" facts --repo R -w > "$OUT/NAME.facts.json"            # or -r A..B
-   python3 -I "$GUIDE_PY" numbered-diff --repo R -w > "$OUT/NAME.diff.txt"
+   python3 -I "$ASSISTED_PY" facts --repo R -w > "$OUT/NAME.facts.json"            # or -r A..B
+   python3 -I "$ASSISTED_PY" numbered-diff --repo R -w > "$OUT/NAME.diff.txt"
    ```
-   If the diff is empty, tell the user there is nothing to guide and stop.
+   If the diff is empty, tell the user there is nothing to review and stop.
 
 4. **Author notes, only if you are in the conversation that produced this change.** Otherwise skip this step: the
    judge writes the walkthrough and nothing else is author-sourced. Write `$OUT/NAME.author.json`:
@@ -70,9 +70,9 @@ on what your agent can do, it states the requirement rather than a tool name.
    meanwhile (both would write the same file). Then read `$OUT/NAME.judge.json`; if missing or not JSON, run one
    repair round (step 7), else stop.
 
-6. **Merge into one guide.** One command, no hand-assembly:
+6. **Merge into one file.** One command, no hand-assembly:
    ```bash
-   python3 -I "$GUIDE_PY" merge --judge "$OUT/NAME.judge.json" --facts "$OUT/NAME.facts.json" \
+   python3 -I "$ASSISTED_PY" merge --judge "$OUT/NAME.judge.json" --facts "$OUT/NAME.facts.json" \
      [--author "$OUT/NAME.author.json"] --scope worktree --model <judge model id> --started "$START" \
      -o "$OUT/NAME.json.tmp"
    ```
@@ -86,40 +86,40 @@ on what your agent can do, it states the requirement rather than a tool name.
 
 7. **Validate.**
    ```bash
-   python3 -I "$GUIDE_PY" check "$OUT/NAME.json.tmp" --repo R -w --fix    # or -r A..B
+   python3 -I "$ASSISTED_PY" check "$OUT/NAME.json.tmp" --repo R -w --fix    # or -r A..B
    ```
    Exit 0: continue (warnings are fine; `--fix` filled `anchor_text`). Exit 1: send the `errors` array back to the
    judge once (continue the same subagent if your agent can, otherwise run a new judge with the same inputs plus the
    errors), have it rewrite
-   `NAME.judge.json`, re-merge, re-check. If it still fails, show the user the errors and stop. Never publish a guide
+   `NAME.judge.json`, re-merge, re-check. If it still fails, show the user the errors and stop. Never publish a file
    that fails `check`.
 
 8. **Publish.** `mv "$OUT/NAME.json.tmp" "$OUT/NAME.json"` (stable path, so tuicr reloads it on re-runs). Run
    `check` again on the final path if the file was touched after `--fix`.
 
-9. **Open it in tuicr.** `--guide` needs a tuicr built from the repository this skill ships in; an upstream release
+9. **Open it in tuicr.** `--assisted` needs a tuicr built from the repository this skill ships in; an upstream release
    does not have it. Take the first candidate that has it: `tuicr` on `PATH`, then cargo's install directory (an
    agent's shell may not have it on `PATH`), then that repository's release build.
    ```bash
    TUICR=""
    for c in tuicr "${CARGO_HOME:-$HOME/.cargo}/bin/tuicr" "$(realpath "$SKILL_DIR/../..")/target/release/tuicr"; do
-     "$c" --help 2>/dev/null | grep -q -- '--guide' && { TUICR=$c; break; }
+     "$c" --help 2>/dev/null | grep -q -- '--assisted' && { TUICR=$c; break; }
    done
    ```
-   - `$TUICR` set and `$TMUX` set: `tmux split-window -h -c R "$TUICR <target> --guide $OUT/NAME.json"`, where
+   - `$TUICR` set and `$TMUX` set: `tmux split-window -h -c R "$TUICR <target> --assisted $OUT/NAME.json"`, where
      `<target>` is exactly `-w` or `-r A..B` as used above. Don't wait for it; the user reviews at their own pace.
-   - `$TUICR` set, no tmux: print the command for the user to run: `cd R && $TUICR <target> --guide $OUT/NAME.json`.
-   - `$TUICR` empty: fall back to the text guide (in tmux
-     `tmux split-window -h "python3 -I $GUIDE_PY show $OUT/NAME.json | less -R"`, otherwise print `show`'s output)
-     and say that `cargo build --release` in the skill's repository enables the in-tuicr guide.
-   Tell the user once: the Guide panel opens first; `>` walks the tour, `a` approves a chunk, `f` jumps to the next
-   finding, `;g` reopens the panel, `:wq` saves and exports their comments. Re-running this skill rewrites the same file and an open tuicr
+   - `$TUICR` set, no tmux: print the command for the user to run: `cd R && $TUICR <target> --assisted $OUT/NAME.json`.
+   - `$TUICR` empty: fall back to the text view (in tmux
+     `tmux split-window -h "python3 -I $ASSISTED_PY show $OUT/NAME.json | less -R"`, otherwise print `show`'s output)
+     and say that `cargo build --release` in the skill's repository enables the in-tuicr assisted review.
+   Tell the user once: the Overview panel opens first; `>` walks the tour, `a` approves a chunk, `f` jumps to the next
+   finding, `;o` reopens the panel, `:wq` saves and exports their comments. Re-running this skill rewrites the same file and an open tuicr
    reloads it within a second. When the user says they're done, read their comments with
    `tuicr review comments --repo R` (upstream tuicr skill workflow); act only on comments they wrote.
 
 ## Final message
 
-Exactly: the guide path; one line of counts, `chunks N · findings ▲a △r ✓c · unanchored u` (a/r/c = attention /
+Exactly: the file path; one line of counts, `chunks N · findings ▲a △r ✓c · unanchored u` (a/r/c = attention /
 review / checked counts; u = length of the check report's `unanchored`); how it was opened (tuicr pane, a command to
 run, or the text fallback); and the elapsed time. Nothing else: no summary of the findings, the reviewer reads those
-in the guide.
+in tuicr.
