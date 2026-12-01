@@ -7,7 +7,11 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 
+use crate::install_skill::SkillAgent; // guide:
 use crate::theme::{AppearanceArg, ThemeArg};
+
+/// The binary's name: usage lines, `--version` and error messages use it.
+const BIN_NAME: &str = env!("CARGO_PKG_NAME");
 
 /// CLI arguments consumed by the rest of the binary.
 #[derive(Debug, Clone, Default)]
@@ -42,15 +46,24 @@ pub struct CliArgs {
     pub remote: Option<String>,
     /// Non-interactive review session operation.
     pub review_command: Option<ReviewCommand>,
-    /// Update the installed tuicr binary and exit.
+    /// Update the installed binary and exit.
     pub update_command: bool,
-    /// Exact version requested by `tuicr update`, if any.
-    pub update_version: Option<semver::Version>,
+    /// `install-skill`: write the producer skill for the agents and exit. // guide:
+    pub install_skill: Option<InstallSkillArgs>,
+}
+
+/// Options of `tuicr-assisted install-skill`. // guide:
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallSkillArgs {
+    /// Agents to install for; empty means every agent whose home exists.
+    pub agents: Vec<SkillAgent>,
+    /// Print what would be written and write nothing.
+    pub dry_run: bool,
 }
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "tuicr",
+    name = BIN_NAME,
     version,
     about = "A code review TUI with vim keybindings. Submit to GitHub, GitLab, Gitea, Bitbucket, Azure DevOps, or Gerrit, or export to the clipboard.",
     after_help = "Press ? in the application for keybinding help.",
@@ -172,12 +185,24 @@ enum Subcmd {
         #[command(subcommand)]
         command: ReviewCommand,
     },
-    /// Update the installed tuicr binary.
-    Update {
-        /// Install a specific SemVer release, including an older known-good version.
-        #[arg(value_name = "VERSION")]
-        version: Option<semver::Version>,
-    },
+    /// Update this fork: `cargo install` from its git repository, then refresh the installed skill.
+    Update,
+    /// Install the assisted-review skill for your coding agents.
+    #[command(name = "install-skill")] // guide:
+    InstallSkill(InstallSkillCommand),
+}
+
+/// `tuicr-assisted install-skill`: writes the skill's runtime files to each
+/// agent's global skills directory. // guide:
+#[derive(Args, Debug, Clone, Default)]
+struct InstallSkillCommand {
+    /// Install only for this agent (repeatable). Default: every agent whose home directory exists.
+    #[arg(long = "agent", value_name = "AGENT", value_enum)]
+    agents: Vec<SkillAgent>,
+
+    /// Print what would be written and write nothing.
+    #[arg(long = "dry-run", action = ArgAction::SetTrue)]
+    dry_run: bool,
 }
 
 /// Explicit `tuicr tui` entrypoint. With no nested command, opens the local
@@ -348,35 +373,34 @@ pub enum LineSideArg {
 
 impl From<Cli> for CliArgs {
     fn from(cli: Cli) -> Self {
-        let (options, pr, review_command, update_version, update_command) = match cli.command {
+        let install_skill = match &cli.command {
+            // guide:
+            Some(Subcmd::InstallSkill(command)) => Some(InstallSkillArgs {
+                agents: command.agents.clone(),
+                dry_run: command.dry_run,
+            }),
+            _ => None,
+        };
+        let (options, pr, review_command, update_command) = match cli.command {
             Some(Subcmd::Tui(command)) => match command.command {
                 Some(TuiSubcmd::Pr(pr)) => (
                     cli.tui_options.merge(command.options).merge(pr.options),
                     Some(pr.target),
                     None,
-                    None,
                     false,
                 ),
-                None => (
-                    cli.tui_options.merge(command.options),
-                    None,
-                    None,
-                    None,
-                    false,
-                ),
+                None => (cli.tui_options.merge(command.options), None, None, false),
             },
             Some(Subcmd::Pr(pr)) => (
                 cli.tui_options.merge(pr.options),
                 Some(pr.target),
                 None,
-                None,
                 false,
             ),
-            Some(Subcmd::Review { command }) => {
-                (TuiOptions::default(), None, Some(command), None, false)
-            }
-            Some(Subcmd::Update { version }) => (TuiOptions::default(), None, None, version, true),
-            None => (cli.tui_options, None, None, None, false),
+            Some(Subcmd::Review { command }) => (TuiOptions::default(), None, Some(command), false),
+            Some(Subcmd::Update) => (TuiOptions::default(), None, None, true),
+            Some(Subcmd::InstallSkill(_)) => (TuiOptions::default(), None, None, false), // guide:
+            None => (cli.tui_options, None, None, false),
         };
         Self {
             theme: options.theme,
@@ -396,7 +420,7 @@ impl From<Cli> for CliArgs {
             remote: options.remote,
             review_command,
             update_command,
-            update_version,
+            install_skill, // guide:
         }
     }
 }
@@ -455,7 +479,7 @@ impl Cli {
             (true, Some(command_name)) => Err(clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
                 format!(
-                    "TUI options cannot be used with `tuicr {command_name}`; run `tuicr {command_name} --help` for command options"
+                    "TUI options cannot be used with `{BIN_NAME} {command_name}`; run `{BIN_NAME} {command_name} --help` for command options"
                 ),
             )),
             _ => {
@@ -521,7 +545,8 @@ impl Cli {
     fn non_tui_command_name(&self) -> Option<&'static str> {
         match self.command {
             Some(Subcmd::Review { .. }) => Some("review"),
-            Some(Subcmd::Update { .. }) => Some("update"),
+            Some(Subcmd::Update) => Some("update"),
+            Some(Subcmd::InstallSkill(_)) => Some("install-skill"), // guide:
             _ => None,
         }
     }
@@ -1034,26 +1059,80 @@ mod tests {
 
     #[test]
     fn should_parse_update_command_without_tui_options() {
-        let parsed = parse_for_test(&["tuicr", "update"]).expect("parse should succeed");
+        let parsed = parse_for_test(&["tuicr-assisted", "update"]).expect("parse should succeed");
         assert!(parsed.update_command);
-        assert_eq!(parsed.update_version, None);
         assert_eq!(parsed.review_command, None);
+        assert_eq!(parsed.install_skill, None);
     }
 
     #[test]
-    fn should_parse_specific_update_version() {
-        let parsed = parse_for_test(&["tuicr", "update", "0.18.0"]).expect("parse should succeed");
-        assert!(parsed.update_command);
+    fn update_takes_no_version() {
+        // The fork installs its latest git head; there are no pinned releases.
+        let err =
+            parse_for_test(&["tuicr-assisted", "update", "0.18.0"]).expect_err("parse should fail");
+        assert_eq!(err.kind(), ErrorKind::UnknownArgument);
+    }
+
+    #[test]
+    fn command_name_usage_and_version_name_the_fork() {
+        use clap::CommandFactory;
+        let mut cmd = Cli::command();
+        assert_eq!(cmd.get_name(), "tuicr-assisted");
+        assert!(
+            cmd.render_usage().to_string().contains("tuicr-assisted"),
+            "{}",
+            cmd.render_usage()
+        );
+        let version = cmd.render_version();
         assert_eq!(
-            parsed.update_version.as_ref().map(ToString::to_string),
-            Some("0.18.0".to_string())
+            version.trim(),
+            format!("tuicr-assisted {}", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(version.contains("-assisted."), "{version}");
+    }
+
+    #[test]
+    fn conflict_messages_name_the_fork_binary() {
+        let err = parse_for_test(&["tuicr-assisted", "--theme", "dark", "update"])
+            .expect_err("parse should fail");
+        let message = err.to_string();
+        assert!(message.contains("`tuicr-assisted update`"), "{message}");
+        assert!(!message.contains("`tuicr update`"), "{message}");
+    }
+
+    #[test]
+    fn should_parse_install_skill_with_agents_and_dry_run() {
+        let parsed = parse_for_test(&["tuicr-assisted", "install-skill"]).expect("parse");
+        assert_eq!(parsed.install_skill, Some(InstallSkillArgs::default()));
+        assert!(!parsed.update_command);
+
+        let parsed = parse_for_test(&[
+            "tuicr-assisted",
+            "install-skill",
+            "--agent",
+            "claude",
+            "--agent",
+            "opencode",
+            "--dry-run",
+        ])
+        .expect("parse");
+        assert_eq!(
+            parsed.install_skill,
+            Some(InstallSkillArgs {
+                agents: vec![SkillAgent::Claude, SkillAgent::Opencode],
+                dry_run: true,
+            })
         );
     }
 
     #[test]
-    fn should_reject_invalid_update_version() {
-        let err = parse_for_test(&["tuicr", "update", "latest"]).expect_err("parse should fail");
-        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+    fn install_skill_rejects_unknown_agents_and_tui_options() {
+        let err = parse_for_test(&["tuicr-assisted", "install-skill", "--agent", "vim"])
+            .expect_err("unknown agent");
+        assert_eq!(err.kind(), ErrorKind::InvalidValue);
+        let err = parse_for_test(&["tuicr-assisted", "--theme", "dark", "install-skill"])
+            .expect_err("TUI option");
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
     }
 
     #[test]
@@ -1323,7 +1402,11 @@ mod tests {
 
     #[test]
     fn should_reject_remote_for_non_tui_commands() {
-        for command in [vec!["review", "list"], vec!["update"]] {
+        for command in [
+            vec!["review", "list"],
+            vec!["update"],
+            vec!["install-skill"],
+        ] {
             let mut args = vec!["tuicr", "--remote", "upstream"];
             args.extend(command);
             let err = parse_for_test(&args).expect_err("TUI option on non-TUI command");

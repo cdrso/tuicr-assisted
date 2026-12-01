@@ -10,6 +10,7 @@ pub mod guide; // guide:
 pub mod handler;
 pub mod hash;
 pub mod input;
+pub mod install_skill; // guide:
 pub mod model;
 pub mod output;
 pub mod persistence;

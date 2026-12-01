@@ -3,5 +3,10 @@
 mod check;
 mod install;
 
-pub use check::{UpdateCheckResult, UpdateInfo, check_for_updates};
-pub use install::{InstallMethod, UpdateError, UpdateOutcome, update_installed, update_to_version};
+pub use check::{
+    STARTUP_UPDATE_CHECK, UpdateCheckResult, UpdateInfo, check_for_updates, startup_check_enabled,
+};
+pub use install::{
+    FORK_INSTALL_ARGS, FORK_REPOSITORY, InstallMethod, UpdateError, UpdateOutcome,
+    fork_install_command, update_installed,
+};

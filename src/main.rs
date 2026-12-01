@@ -77,11 +77,13 @@ fn main() -> anyhow::Result<()> {
     // This also configures syntax highlighting colors before diff parsing
     let mut cli_args = profile::time("startup.parse_cli_args", parse_cli_args);
     if cli_args.update_command {
-        let outcome = match cli_args.update_version.as_ref() {
-            Some(version) => update::update_to_version(version)?,
-            None => update::update_installed()?,
-        };
+        let outcome = update::update_installed()?;
         println!("{outcome}");
+        return Ok(());
+    }
+    if let Some(install) = cli_args.install_skill.take() {
+        // guide:
+        tuicr::install_skill::run(&install.agents, install.dry_run)?;
         return Ok(());
     }
     if let Some(review_command) = cli_args.review_command.take() {
@@ -156,15 +158,17 @@ fn main() -> anyhow::Result<()> {
         theme = theme.with_transparent_background();
     }
 
-    let no_update_check = cli_args.no_update_check
-        || config_outcome
+    // The fork's startup check is off unless `update::STARTUP_UPDATE_CHECK` is switched on.
+    let startup_update_check = update::startup_check_enabled(
+        cli_args.no_update_check,
+        config_outcome
             .config
             .as_ref()
-            .and_then(|cfg| cfg.no_update_check)
-            .unwrap_or(false);
+            .and_then(|cfg| cfg.no_update_check),
+    );
 
     // Start update check in background (non-blocking)
-    let update_rx = if !no_update_check {
+    let update_rx = if startup_update_check {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let result = update::check_for_updates();

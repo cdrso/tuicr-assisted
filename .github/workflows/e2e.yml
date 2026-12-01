@@ -79,7 +79,7 @@ jobs:
         run: uv run --python 3.12 e2e/selftest/run.py
       - name: E2E
         env:
-          TUICR_BIN: target/release/tuicr
+          TUICR_BIN: target/release/tuicr-assisted
           E2E_ROOT: ${{ runner.temp }}/tuicr-e2e
           E2E_REQUIRE_HG: "1"
           E2E_REQUIRE_JJ: "1"

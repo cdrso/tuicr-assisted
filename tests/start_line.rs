@@ -43,7 +43,7 @@ fn should_open_with_the_cursor_on_the_requested_line() {
         "env HOME={home} XDG_CONFIG_HOME={home}/.config XDG_DATA_HOME={home}/.local/share \
          {bin} --no-update-check --file {file} --line 80",
         home = home.display(),
-        bin = env!("CARGO_BIN_EXE_tuicr"),
+        bin = env!("CARGO_BIN_EXE_tuicr-assisted"),
         file = file.display(),
     );
     tmux(
@@ -119,7 +119,7 @@ fn summary_dd_refreshes_selection_between_queued_inputs_and_persists_deletion() 
     let command = format!(
         "env HOME={home} XDG_CONFIG_HOME={home}/.config XDG_DATA_HOME={home}/.local/share {bin} --no-update-check -w",
         home = home.display(),
-        bin = env!("CARGO_BIN_EXE_tuicr"),
+        bin = env!("CARGO_BIN_EXE_tuicr-assisted"),
     );
     tmux(
         &socket,
@@ -136,7 +136,7 @@ fn summary_dd_refreshes_selection_between_queued_inputs_and_persists_deletion() 
         ],
     );
     let cli = |args: &[&str]| -> serde_json::Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_tuicr"))
+        let output = Command::new(env!("CARGO_BIN_EXE_tuicr-assisted"))
             .current_dir(dir.path())
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", home.join(".config"))

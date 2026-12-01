@@ -5,10 +5,10 @@ Intended to run under asciinema (see record-assisted-demo.sh). The fixture repos
 comes from setup-assisted-fixture.sh: the agent's change is uncommitted and a pending
 assisted-review file is in place. The story, with no model calls:
 
-  1. tuicr -w opens on the pending file (task, summary, claims, "AI review running").
+  1. tuicr-assisted -w opens on the pending file (task, summary, claims, "AI review running").
   2. The finished round 1 file is swapped in (atomic rename); the tour appears.
   3. Enter on the high-risk chunk, p copies a finding into a comment, a approves.
-  4. :q!, then the agent's fix is applied, round 2 is written, tuicr -w again:
+  4. :q!, then the agent's fix is applied, round 2 is written, tuicr-assisted -w again:
      the round 2 markers, the regression finding (F8) and the false reply (F9).
 
 The pacing helpers (OutputCapture, sleep_and_drain, send_keys, send_text, expect) come
@@ -146,7 +146,7 @@ def main() -> int:
 
     # Round 1: pending file, then the finished review.
     shell_line(capture, COMMENT_1, args.typing_delay, first=True)
-    shell_line(capture, "tuicr -w", args.typing_delay)
+    shell_line(capture, "tuicr-assisted -w", args.typing_delay)
     child = start_tuicr(args, env, capture)
     try:
         expect(child, "AI review running", capture)
@@ -188,7 +188,7 @@ def main() -> int:
     replace_atomically(assisted / "round2.json", target)
     time.sleep(0.6)
 
-    shell_line(capture, "tuicr -w", args.typing_delay)
+    shell_line(capture, "tuicr-assisted -w", args.typing_delay)
     child = start_tuicr(args, env, capture)
     try:
         expect(child, "round 2", capture)

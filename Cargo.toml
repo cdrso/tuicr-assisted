@@ -1,14 +1,23 @@
 [package]
-name = "tuicr"
-version = "0.30.0"
+name = "tuicr-assisted"
+version = "0.30.0-assisted.1"
 edition = "2024"
 description = "A code review TUI with vim keybindings: review any diff like a GitHub pull request, right from your terminal."
 license = "MIT"
-repository = "https://github.com/agavra/tuicr"
-homepage = "https://github.com/agavra/tuicr"
+repository = "https://github.com/cdrso/tuicr-assisted"
+homepage = "https://github.com/cdrso/tuicr-assisted"
 readme = "README.md"
 keywords = ["tui", "git", "code-review", "diff", "cli"]
 categories = ["command-line-utilities", "development-tools"]
+
+# The library keeps the upstream crate name so `use tuicr::...` stays valid.
+[lib]
+name = "tuicr"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tuicr-assisted"
+path = "src/main.rs"
 
 [dependencies]
 # TUI framework
@@ -55,18 +64,11 @@ tracing-subscriber = { version = "0.3", features = ["fmt"] }
 shlex = "1.3"
 sha1 = "0.10"
 
-# `tuicr update`: stage verified binaries and swap the running executable safely.
-self-replace = "1.5"
 tempfile = "3.24.0"
-# `tuicr update`: compare Cargo release versions using SemVer rules.
+# Compare versions using SemVer rules (the crates.io update check).
 semver = "1"
-# `tuicr update`: verify GitHub's SHA-256 digest.
+# Hash PR snapshot identities.
 sha2 = "0.10"
-# `tuicr update`: read the published Unix .tar.gz archives.
-flate2 = "1"
-tar = "0.4"
-# `tuicr update`: read the published Windows .zip archive.
-zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 
 # Syntax highlighting
 syntect = "5.2"

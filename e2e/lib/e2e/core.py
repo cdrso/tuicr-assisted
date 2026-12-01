@@ -29,7 +29,10 @@ if TYPE_CHECKING:
 
 LIB = Path(__file__).resolve().parent
 E2E_DIR = LIB.parent.parent  # e2e/
-TUICR_BIN = os.environ.get("TUICR_BIN") or sys.exit("set TUICR_BIN to the tuicr binary")
+DEFAULT_BIN = E2E_DIR.parent / "target" / "release" / "tuicr-assisted"  # used when TUICR_BIN is unset
+TUICR_BIN = os.environ.get("TUICR_BIN") or (
+    str(DEFAULT_BIN) if DEFAULT_BIN.is_file() else sys.exit("set TUICR_BIN to the tuicr-assisted binary")
+)
 COLS = int(os.environ.get("E2E_COLS", "160"))
 ROWS = int(os.environ.get("E2E_ROWS", "45"))
 TIMEOUT = float(os.environ.get("E2E_TIMEOUT", "10"))

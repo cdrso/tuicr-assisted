@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-# Open the git fixture, see the file tree + a diff, quit with :q. The bare binary (no --no-update-check) starts: its
-# update check goes through a local proxy that records the request and drops it, so no real network is used.
+# Open the git fixture, see the file tree + a diff, quit with :q. The bare binary (no --no-update-check) starts with a
+# local proxy that records any request and drops it, so no real network is used. tuicr-assisted is not published on
+# crates.io, so its startup update check is off: unlike upstream tuicr, nothing may reach the proxy.
 import socket
 import threading
 
-from e2e import TUICR_BIN, Scenario, repos, scenario, wait_cmd
+from e2e import TUICR_BIN, Scenario, repos, scenario
 
 
 @scenario
@@ -37,9 +38,9 @@ def main(s: Scenario) -> None:
     env = {"HTTPS_PROXY": url, "https_proxy": url, "ALL_PROXY": url}
     tui = s.start_cmd([TUICR_BIN], cwd=repo, env=env)  # no --no-update-check: the bare binary starts
     tui.wait_for("Staged changes|Unstaged changes")  # commit selector
-    wait_cmd(10, lambda: "CONNECT crates.io:443 HTTP/1.1" in requests)  # the update check ran, through the proxy
     tui.keys("Enter")
     tui.expect(r"README\.md")  # file tree
     tui.expect("unstaged line")  # diff content
     tui.keys(":q", "Enter")  # `q` alone is only a hint
     tui.wait_exit()
+    assert not requests, f"startup made network requests: {requests}"  # the update check stayed off

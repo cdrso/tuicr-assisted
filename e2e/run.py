@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """e2e/run.py - run the end-to-end scenarios against a real tuicr binary.
 
-    TUICR_BIN=target/release/tuicr uv run --python 3.12 e2e/run.py [-l|--list] [filter...]
+    TUICR_BIN=target/release/tuicr-assisted uv run --python 3.12 e2e/run.py [-l|--list] [filter...]
 
 A filter is a substring of `<area>/<behaviour>` (e.g. `pr/submit`, `tree/`, `theme/picker_preview_revert_keep`);
 no filter runs everything. Results: PASS, FAIL (includes timeouts), SKIP (scenario exit 77, e.g. no Mercurial),
@@ -11,7 +11,7 @@ A scenario proves it ran by printing the `E2E-RAN` line scenario() ends with; ex
 that never reached @scenario, or exited early).
 Exit 0 only if at least one scenario ran, none FAILed, and (with E2E_REQUIRE_SKIPS_ZERO=1) none was skipped.
 
-Environment: TUICR_BIN (required); E2E_ROOT (scratch, default a fresh temp dir), E2E_OUT (logs, screenshots,
+Environment: TUICR_BIN (default target/release/tuicr-assisted); E2E_ROOT (scratch, default a fresh temp dir), E2E_OUT (logs, screenshots,
 results.json; default $E2E_ROOT/out), E2E_SOCKET (tmux socket, default unique), E2E_SCENARIO_TIMEOUT (s),
 E2E_SCENARIO_DIR (default e2e/scenarios), E2E_KEEP_ROOT=1 (keep scratch dirs of passing scenarios), E2E_REQUIRE_HG=1.
 Defaults for the timeout, the tmux socket prefix and the settle quiet period live in e2e/pyproject.toml under
@@ -128,9 +128,9 @@ def main(argv: list[str]) -> int:
         print(f"e2e: add a row to e2e/COVERAGE.md for scenario area(s): {', '.join(missing)}", file=sys.stderr)
         return 2
 
-    tuicr_bin = os.environ.get("TUICR_BIN")
-    if not tuicr_bin:
-        print("e2e: set TUICR_BIN to the tuicr binary", file=sys.stderr)
+    tuicr_bin = os.environ.get("TUICR_BIN") or str(HERE.parent / "target" / "release" / "tuicr-assisted")
+    if not os.environ.get("TUICR_BIN") and not os.path.isfile(tuicr_bin):
+        print("e2e: set TUICR_BIN to the tuicr-assisted binary (or build target/release/tuicr-assisted)", file=sys.stderr)
         return 2
     if not (os.path.isfile(tuicr_bin) and os.access(tuicr_bin, os.X_OK)):
         print(f"e2e: TUICR_BIN={tuicr_bin} is not an executable file", file=sys.stderr)

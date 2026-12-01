@@ -189,7 +189,7 @@ fn should_render_an_unstaged_rename_without_changing_the_repository() {
         "GIT_CONFIG_NOSYSTEM=1".into(),
         "GIT_CONFIG_GLOBAL=/dev/null".into(),
         "GIT_OPTIONAL_LOCKS=0".into(),
-        env!("CARGO_BIN_EXE_tuicr").into(),
+        env!("CARGO_BIN_EXE_tuicr-assisted").into(),
         "--working-tree".into(),
         "--stdout".into(),
         "--no-update-check".into(),

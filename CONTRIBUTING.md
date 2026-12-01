@@ -26,7 +26,7 @@ unchanged code, then make the change and watch it pass; put both results in the 
 
 ```bash
 cargo build --release
-TUICR_BIN=target/release/tuicr uv run --python 3.12 e2e/run.py   # or filter: ... e2e/run.py pr/submit
+TUICR_BIN=target/release/tuicr-assisted uv run --python 3.12 e2e/run.py   # or filter: ... e2e/run.py pr/submit
 ```
 
 Prerequisites: the Rust toolchain, tmux, [uv](https://docs.astral.sh/uv/) (provides Python >= 3.11 for the e2e runner,

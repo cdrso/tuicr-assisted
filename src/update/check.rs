@@ -3,8 +3,20 @@ use std::time::Duration;
 use ureq::Agent;
 
 const CRATES_IO_API_BASE: &str = "https://crates.io/api/v1/crates";
-pub(super) const USER_AGENT: &str = concat!("tuicr/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Whether tuicr-assisted asks crates.io for a newer release, at startup and
+/// for `:update`. Off: this fork is not published on crates.io, and the
+/// upstream `tuicr` crate on crates.io is a different program. Switch it on
+/// when the fork is published; the lookup already asks for this package's name.
+pub const STARTUP_UPDATE_CHECK: bool = false;
+
+/// Whether the startup check runs, given `--no-update-check` and the config's
+/// `no_update_check`.
+pub fn startup_check_enabled(no_update_flag: bool, no_update_config: Option<bool>) -> bool {
+    STARTUP_UPDATE_CHECK && !no_update_flag && !no_update_config.unwrap_or(false)
+}
 
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
@@ -22,6 +34,13 @@ pub enum UpdateCheckResult {
 }
 
 pub fn check_for_updates() -> UpdateCheckResult {
+    if !STARTUP_UPDATE_CHECK {
+        return UpdateCheckResult::Failed(format!(
+            "{} is not published on crates.io; update it with `{} update`",
+            env!("CARGO_PKG_NAME"),
+            env!("CARGO_PKG_NAME")
+        ));
+    }
     let agent: Agent = check_config().into();
     let crates_io_url = crates_io_url();
     let response = match agent.get(&crates_io_url).call() {
@@ -87,15 +106,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn user_agent_names_tuicr_and_its_version() {
+    fn user_agent_names_the_package_and_its_version() {
         let ureq::config::AutoHeaderValue::Provided(agent) = check_config().user_agent().clone()
         else {
             panic!("User-Agent must be explicitly set");
         };
         assert_eq!(
             agent.as_str(),
-            format!("tuicr/{}", env!("CARGO_PKG_VERSION"))
+            format!("{}/{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    // Deliberate pin: switching STARTUP_UPDATE_CHECK on means publishing the
+    // fork, and this test changes with it.
+    #[test]
+    fn the_update_check_is_off_and_never_reaches_the_network() {
+        assert!(!startup_check_enabled(false, None));
+        assert!(!startup_check_enabled(false, Some(false)));
+        let UpdateCheckResult::Failed(message) = check_for_updates() else {
+            panic!("the check must not run while STARTUP_UPDATE_CHECK is off");
+        };
+        assert!(message.contains("tuicr-assisted update"), "{message}");
+    }
+
+    #[test]
+    fn the_flag_and_config_still_turn_a_switched_on_check_off() {
+        // With the constant on, startup_check_enabled is exactly the flag/config logic.
+        assert_eq!(startup_check_enabled(false, None), STARTUP_UPDATE_CHECK);
+        assert!(!startup_check_enabled(true, None));
+        assert!(!startup_check_enabled(false, Some(true)));
     }
 
     #[test]

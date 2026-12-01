@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Covers #909: a Cargo-installed tuicr whose home is reached through a symlink ($HOME -> real dir; the running
-# executable resolves to the real path) must be detected as a Cargo install and updated through `cargo install`.
+# executable resolves to the real path) must be detected as a Cargo install and updated through `cargo install`
+# (in the fork: `cargo install --git <fork repository> --locked --force`, never the `tuicr` crate).
 # Baseline
 # compared the canonical executable against the un-canonicalised ~/.cargo, saw a "direct" install and went to GitHub
 # (blocked here by a dead proxy, so it fails with a network error and never calls cargo).
@@ -17,13 +18,13 @@ def main(s: Scenario) -> None:
     (d / "real/.cargo/bin").mkdir(parents=True)
     (d / "fake").mkdir()
     os.symlink(d / "real", d / "linkhome")
-    shutil.copy(TUICR_BIN, d / "real/.cargo/bin/tuicr")
+    shutil.copy(TUICR_BIN, d / "real/.cargo/bin/tuicr-assisted")
     cargo = d / "fake/cargo"
     cargo.write_text(f'#!/bin/sh\necho "cargo $*" >> {d}/cargo.log\nexit 0\n')
     cargo.chmod(0o755)
     log = repos.write(d / "cargo.log", "")
     p = subprocess.run(
-        [str(d / "linkhome/.cargo/bin/tuicr"), "update"],
+        [str(d / "linkhome/.cargo/bin/tuicr-assisted"), "update"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -39,7 +40,7 @@ def main(s: Scenario) -> None:
     print(p.stdout.rstrip("\n"))
     print("cargo log:")
     print(log.read_text(), end="")
-    assert grep("cargo install tuicr", log.read_text()), (
+    assert grep("cargo install --git https://github.com/cdrso/tuicr-assisted --locked --force", log.read_text()), (
         "Cargo install behind a symlinked home was not detected (cargo never ran)"
     )
-    assert p.returncode == 0, f"`tuicr update` through cargo exited {p.returncode}"
+    assert p.returncode == 0, f"`tuicr-assisted update` through cargo exited {p.returncode}"

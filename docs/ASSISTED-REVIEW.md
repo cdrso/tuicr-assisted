@@ -60,9 +60,9 @@ the change under review:
 
 | Review | File |
 |---|---|
-| Uncommitted changes (`tuicr -w`, staged, unstaged) | `<git dir>/tuicr-assisted/since/<HEAD>.json` |
-| A range or a commit (`tuicr -r A..B`, `-r A...B`, `-r X`) | `<git dir>/tuicr-assisted/since/<base>.json` |
-| A pull request (`tuicr pr N`) | `<git dir>/tuicr-assisted/pr/<host>/<owner>/<repo>/<N>.json` |
+| Uncommitted changes (`tuicr-assisted -w`, staged, unstaged) | `<git dir>/tuicr-assisted/since/<HEAD>.json` |
+| A range or a commit (`tuicr-assisted -r A..B`, `-r A...B`, `-r X`) | `<git dir>/tuicr-assisted/since/<base>.json` |
+| A pull request (`tuicr-assisted pr N`) | `<git dir>/tuicr-assisted/pr/<host>/<owner>/<repo>/<N>.json` |
 
 `<git dir>` is what `git rev-parse --absolute-git-dir` prints in the repository or worktree under review (each linked
 worktree has its own). `<HEAD>` and `<base>` are full commit SHAs. `<base>` is the old side of the diff: `A` for
@@ -82,7 +82,7 @@ Mercurial repositories, nor for `--file` and `-A`).
 To use a file from anywhere else, pass it explicitly; tuicr then uses that file for the rest of the session:
 
 ```sh
-tuicr -r HEAD~2..HEAD --assisted review.json
+tuicr-assisted -r HEAD~2..HEAD --assisted review.json
 ```
 
 `--assisted <path>` cannot be combined with the `review` subcommand.

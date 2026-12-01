@@ -1,8 +1,10 @@
 # Command Line Reference
 
-Every flag and subcommand `tuicr` accepts, plus the environment variables it
-reads and the output it produces for scripts and agents. `tuicr --help` is the
-same list in condensed form.
+Every flag and subcommand `tuicr-assisted` accepts, plus the environment variables it
+reads and the output it produces for scripts and agents. `tuicr-assisted --help` is the
+same list in condensed form. The examples below write `tuicr`, which is the same
+command under the fork's binary name `tuicr-assisted`; `tuicr-assisted install-skill`
+and `tuicr-assisted update` are the fork's own.
 
 Related references: [CONFIG.md](CONFIG.md) for the config file and themes,
 [KEYBINDINGS.md](KEYBINDINGS.md) for keys and `:` commands inside the TUI, and
@@ -22,7 +24,8 @@ Related references: [CONFIG.md](CONFIG.md) for the config file and themes,
 | `tuicr review delete` | Delete one local draft comment (`--comment-id <ID>`) |
 | `tuicr review clearc` | Clear every comment in a session, keeping review marks |
 | `tuicr review clear` | Clear every comment and review mark in a session |
-| `tuicr update [VERSION]` | Update the installed binary |
+| `tuicr-assisted update` | Update this fork with `cargo install` from its git repository, then refresh the installed skill |
+| `tuicr-assisted install-skill` | Write the assisted-review skill into each coding agent's global skills directory |
 
 `mr` is an alias of `pr`, and `get` an alias of `comments`; they behave
 identically. `<target>` accepts a bare `<number>`, `<owner/repo#N>`, or a PR
@@ -39,24 +42,22 @@ command fails, naming `tuicr pr <number>` as the way out, when no PR matches, wh
 several do (the same branch name opened from different forks), on a detached
 `HEAD`, or outside a checkout.
 
-`tuicr update` takes an optional SemVer version to install a specific release,
-including an older known-good one. It only accepts a version number — there is
-no `latest` keyword; omit the argument to get the newest release. Pinning a
-version works only for Cargo and direct-binary installs; for a Homebrew, Mise or
-Nix install it fails with exit code 1.
+`tuicr-assisted update` runs `cargo install --git
+https://github.com/cdrso/tuicr-assisted --locked --force`, then re-runs
+`install-skill` for every agent whose skill directory it already wrote. It takes
+no version. It never installs upstream's `tuicr` crate, runs a package manager
+or downloads a release. For an executable that is not under the Cargo root
+(`$CARGO_HOME/bin`, default `~/.cargo/bin`), it runs nothing, prints that this
+fork is installed with Cargo and the command above, and exits with code `1`.
 
-It updates through the manager that owns the executable. Homebrew upgrades the
-formula named in the keg's `INSTALL_RECEIPT.json` (`tuicr` for homebrew-core,
-`<tap>/tuicr` for a tap). When the receipt is unreadable or names no tap, it
-still runs `brew upgrade tuicr` and prints a one-line stderr warning that the tap
-could not be determined. These installs are refused with exit code `1` and a
-hint naming the right command:
-
-| Install | Detected by | Update with |
-| --- | --- | --- |
-| pacman / AUR | listed in the pacman local database | `sudo pacman -Syu` (or an AUR helper) |
-| Home Manager | linked from a Home Manager generation under `$XDG_STATE_HOME` (default `~/.local/state`) or `/nix/var/nix/{profiles,gcroots}/per-user/$USER` | `home-manager switch` (or `nixos-rebuild` / `darwin-rebuild switch` for the system module) |
-| Declarative Nix profile | linked from `/etc/profiles/per-user/$USER` (`users.users.<name>.packages`, Home Manager `useUserPackages`) or `/run/current-system/sw/bin` (`environment.systemPackages`) | `home-manager switch`, `nixos-rebuild switch`, or `darwin-rebuild switch` |
+`tuicr-assisted install-skill` writes the skill's five runtime files
+(`SKILL.md`, `judge.md`, `judge-round.md`, `assisted.py`, `schema.json`, embedded
+in the binary) to `<agent skills dir>/tuicr-assisted-trust-calibration/` for each
+agent whose home directory exists: Claude Code (`~/.claude/skills/`), Codex
+(`~/.codex/skills/`) and OpenCode (`~/.config/opencode/skills/`). `--agent
+claude|codex|opencode` (repeatable) limits it, and `--dry-run` prints the paths
+without writing. A target that is a symlink is left alone with a message; an
+existing directory is updated in place. It prints each path it writes.
 
 There is no `tuicr help` subcommand. Use `-h` / `--help`, which also works per
 command (`tuicr review add --help`).
@@ -171,8 +172,8 @@ rather than being read as another flag.
 TUI flags cannot be mixed with `review` or `update`, which do not open a TUI:
 
 ```bash
-tuicr --stdout review list
-# error: TUI options cannot be used with `tuicr review`; run `tuicr review --help` for command options
+tuicr-assisted --stdout review list
+# error: TUI options cannot be used with `tuicr-assisted review`; run `tuicr-assisted review --help` for command options
 ```
 
 ## Environment variables
@@ -198,8 +199,7 @@ out to.
 | `REX_SESSION` | Prefer OSC 52 clipboard writes to reach the Rex client's clipboard (non-macOS only; macOS keeps `pbcopy` first) |
 | `TERM_PROGRAM` | When set to `rex`, prefer OSC 52 clipboard writes (non-macOS only; macOS keeps `pbcopy` first) |
 | `XDG_SESSION_TYPE` | Picks `wl-copy` on Wayland or `xclip` on X11 |
-| `CARGO_HOME` | Cargo root `tuicr update` uses to tell whether the binary is a Cargo install (default `~/.cargo`) |
-| `XDG_STATE_HOME` | State directory `tuicr update` checks for Home Manager generations (default `~/.local/state`) |
+| `CARGO_HOME` | Cargo root `tuicr-assisted update` uses to tell whether the binary is a Cargo install (default `~/.cargo`) |
 
 Set `TUICR_PROFILE` to `1`, `true`, `on`, or `yes` to log to
 `tuicr-profile.<timestamp>.log` in the system temp directory. Any other
@@ -238,17 +238,15 @@ Every `tuicr review` subcommand prints pretty JSON to stdout and nothing
 else. There is no `--json` flag because JSON is the only format. See
 [REVIEW_CLI.md](REVIEW_CLI.md) for the schemas.
 
-`tuicr update` itself prints a single line describing what it did — updated,
-already up to date, or completed through an external package manager. When it
-delegates to a package manager (Homebrew, Cargo, Mise, Nix), that tool's own
-output passes through before tuicr's line.
+`tuicr-assisted update` prints a single line describing what it did. Cargo's own
+output, and `install-skill`'s path lines, pass through before it.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Success, including `--help` and `--version` |
-| `1` | Startup failure (not a repository, forge auth, missing PR, bad `--file` path) or a failed `review` / `update` command |
+| `1` | Startup failure (not a repository, forge auth, missing PR, bad `--file` path) or a failed `review` / `update` / `install-skill` command |
 | `2` | Usage error (unknown flag, conflicting flags, invalid `--appearance` value) or a theme that could not be resolved |
 
 ## Not provided
@@ -259,27 +257,13 @@ are the reference.
 ## Updating
 
 ```bash
-tuicr update          # newest release
-tuicr update 0.18.0   # a specific, e.g. known-good, release
+tuicr-assisted update   # cargo install --git <fork> --locked --force, then refresh the skill
 ```
 
-`tuicr update` looks at where the running executable lives and updates it the
-same way it was installed:
-
-| Install | What `tuicr update` does |
-|---|---|
-| Install script or downloaded release binary | Replaces the binary in place with the matching GitHub release asset, after SHA-256 verification. Keeps the GNU or musl variant you run |
-| Cargo (`~/.cargo/bin`) | `cargo install tuicr --force` |
-| Mise | `mise upgrade github:agavra/tuicr --bump --yes` |
-| Homebrew (a `Cellar/tuicr` path) | `brew upgrade` of the formula named in the keg's `INSTALL_RECEIPT.json` (`tuicr` for homebrew-core, `<tap>/tuicr` for a tap) |
-| Nix profile (a `/nix/store` path) | `nix profile upgrade '.*tuicr.*'` |
-
-Exact-version installs work for Cargo and direct binaries; for Homebrew, Mise or
-Nix, use the package manager's own pinning. A `nix run` invocation is temporary
-rather than installed: rerun it to get the current flake, or use
-`nix profile install github:agavra/tuicr` for an installation `tuicr update` can
-upgrade. pacman, Home Manager and declarative Nix installs are refused with a hint
-naming the right command; see the table under [Commands](#commands).
+Only a Cargo install is updated; see [Commands](#commands). The startup check
+for a newer release is off in this fork (`update::STARTUP_UPDATE_CHECK`): it is
+not published on crates.io, and upstream's `tuicr` crate there is a different
+program. The `no_update_check` setting and `--no-update-check` stay accepted.
 
 ## Version control backends
 

@@ -11,7 +11,7 @@ FONT_SIZE="${DEMO_FONT_SIZE:-12}"
 LINE_HEIGHT="${DEMO_LINE_HEIGHT:-1.35}"
 SPEED="${DEMO_SPEED:-1}"
 PYTHON_BIN="${DEMO_PYTHON:-}"
-TUICR_BIN="${TUICR_BIN:-${ROOT_DIR}/target/release/tuicr}"
+TUICR_BIN="${TUICR_BIN:-${ROOT_DIR}/target/release/tuicr-assisted}"
 
 usage() {
   cat <<'USAGE' >&2
@@ -22,7 +22,7 @@ Records the assisted-review README demo and overwrites:
   public/tuicr-assisted-demo.gif
 
 Environment knobs:
-  TUICR_BIN=target/release/tuicr   (built with the CI flags when missing)
+  TUICR_BIN=target/release/tuicr-assisted   (built with the CI flags when missing)
   DEMO_COLS=144
   DEMO_ROWS=38
   DEMO_FONT_SIZE=12
@@ -99,7 +99,7 @@ config_home="${run_dir}/config"
 
 mkdir -p "${config_home}/tuicr"
 cat > "${config_home}/tuicr/config.toml" <<'CONF'
-diff_view = "side-by-side"
+diff_view = "unified"
 show_file_list = true
 wrap = false
 mouse = false
