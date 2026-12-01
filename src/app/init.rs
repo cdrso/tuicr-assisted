@@ -634,7 +634,7 @@ impl App {
             is_single_file_view: false,
             revealed_reviewed_file: None,
             revealed_reviewed_hunk: None,
-            open_reviewed_hunks: HashSet::new(),
+            hunk_collapse_override: HashMap::new(),
             primed_walk_next: false,
             primed_walk_prev: false,
             down_released_since_arm: false,

@@ -698,6 +698,24 @@ fn next_stop_reveals_reviewed_hunk() {
     assert!(!app.should_collapse_hunk(1, 0), "target hunk is revealed");
 }
 
+/// A hunk folded with `Enter` (not reviewed) is as shut as a reviewed one: a tour jump onto its stop opens it.
+#[test]
+fn tour_landing_opens_a_manually_collapsed_hunk() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    let key = app.diff_files[1].hunk_review_key(0).unwrap();
+    let path = app.diff_files[1].display_path().clone();
+    app.hunk_collapse_override.insert((path, key), true);
+    app.rebuild_annotations();
+    assert!(app.should_collapse_hunk(1, 0));
+    assert!(!app.is_hunk_reviewed(1, 0));
+    app.guide_next_stop();
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)));
+    assert!(!app.should_collapse_hunk(1, 0), "target hunk is revealed");
+    assert!(!app.is_hunk_reviewed(1, 0), "and not reviewed by the jump");
+}
+
 #[test]
 fn guide_keys_unbound_without_guide() {
     let (mut app, _) = app();

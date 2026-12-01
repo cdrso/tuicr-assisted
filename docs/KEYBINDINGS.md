@@ -31,7 +31,7 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |
 | `Esc` | Clear search-match highlighting; the pattern is kept so `n` / `N` still work |
-| `Enter` | Expand or collapse hidden context between hunks, or open / close a reviewed hunk without changing its mark |
+| `Enter` | Expand or collapse hidden context between hunks, or open / close the hunk on its `@@` row without changing its reviewed mark |
 | `Shift-Enter` | Expand the whole gap at the cursor at once (or collapse it) |
 | `zt` | Scroll cursor to top of screen |
 | `zz` | Center cursor on screen |
@@ -215,9 +215,11 @@ A hunk marked reviewed with `R` collapses to its `✓ @@ … @@` row, and the ex
 its own side of each adjoining context gap goes with it; an open hunk next to it keeps
 the expand row on its side, and a gap between two reviewed hunks is hidden.
 `Enter` on that row opens the hunk, with its body and its expand rows (and any context
-expanded earlier), and `Enter` again closes it. The `✓` and
-the progress counts do not change. Pressing `R` on the hunk, `:clear`, or a change to the
-hunk drops the open state; it is not saved with the session.
+expanded earlier), and `Enter` again closes it. `Enter` on the `@@` row of a hunk that is
+not reviewed closes it the same way, to its plain `@@` row without a `✓`, and opens it
+again. The `✓` and the progress counts do not change. Pressing `R` on the hunk, `:clear`,
+or a change to the hunk drops the `Enter` state, so a reviewed hunk is collapsed again
+and any other is open; it is not saved with the session.
 `:set nogenerated` shows every generated file; see
 [Generated files](CONFIG.md#generated-files) for the config.
 

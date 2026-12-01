@@ -718,19 +718,96 @@ fn clear_drops_the_open_override() {
     assert!(!hunk_body_shown(&app, 0));
 }
 
-#[test]
-fn enter_on_unreviewed_hunk_header_does_nothing() {
+/// Two hunks with hidden lines between them, nothing reviewed, the cursor on
+/// the first header.
+fn app_with_two_open_hunks() -> App {
     let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3), make_hunk(10, 2)]);
     let mut app = build_app_with_files(vec![file], 20);
     app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
-    let before = app.line_annotations.len();
-    app.message = None;
+    app
+}
+
+// Replaces `enter_on_unreviewed_hunk_header_does_nothing`: `Enter` used to act
+// only on reviewed hunks, and now closes and opens any hunk.
+#[test]
+fn enter_on_unreviewed_hunk_header_collapses_it() {
+    let mut app = app_with_two_open_hunks();
+    let path = app.diff_files[0].display_path().clone();
+    let key = app.diff_files[0].hunk_review_key(0).unwrap();
+    assert!(hunk_body_shown(&app, 0));
 
     press_enter(&mut app);
 
-    assert_eq!(app.line_annotations.len(), before);
+    assert!(!hunk_body_shown(&app, 0));
+    assert!(app.should_collapse_hunk(0, 0));
+    assert!(!app.is_hunk_reviewed(0, 0), "collapsing does not review");
+    assert!(!app.session.is_hunk_reviewed(&path, &key));
+    // The hunk below keeps only its own `↑`, as beside a reviewed hunk.
+    assert_eq!(gap_before_second_hunk(&app).0, vec![ExpandDirection::Up]);
+    assert_eq!(app.message.as_ref().unwrap().content, "Hunk collapsed");
+}
+
+#[test]
+fn enter_again_expands_it() {
+    let mut app = app_with_two_open_hunks();
+    press_enter(&mut app);
+    assert!(!hunk_body_shown(&app, 0));
+
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::HunkHeader {
+            file_idx: 0,
+            hunk_idx: 0
+        }
+    ));
+    press_enter(&mut app);
+
+    assert!(hunk_body_shown(&app, 0));
     assert!(!app.is_hunk_reviewed(0, 0));
-    assert!(app.message.is_none());
+    assert_eq!(gap_before_second_hunk(&app).0, vec![ExpandDirection::Both]);
+    assert_eq!(app.message.as_ref().unwrap().content, "Hunk expanded");
+}
+
+#[test]
+fn r_on_a_manually_collapsed_hunk_drops_the_override() {
+    let mut app = app_with_two_open_hunks();
+    press_enter(&mut app);
+    assert!(!hunk_body_shown(&app, 0));
+
+    // Review it: collapsed by default, so the override is gone and a second
+    // `R` brings it back open instead of leaving it folded.
+    app.toggle_hunk_reviewed();
+    assert!(app.is_hunk_reviewed(0, 0));
+    assert!(!hunk_body_shown(&app, 0));
+    assert!(app.hunk_collapse_override.is_empty());
+    app.toggle_hunk_reviewed();
+
+    assert!(!app.is_hunk_reviewed(0, 0));
+    assert!(hunk_body_shown(&app, 0));
+}
+
+#[test]
+fn collapsed_unreviewed_hunk_has_no_check_mark_and_keeps_its_progress() {
+    let mut app = app_with_two_open_hunks();
+    press_enter(&mut app);
+    assert!(app.should_collapse_hunk(0, 0));
+
+    // Progress counts reviewed marks only; a fold is not one. The `✓` on the
+    // drawn row follows `is_hunk_reviewed` (row_height.rs pins the drawing).
+    assert_eq!(app.review_progress(), (0, 1));
+    assert!(!app.is_hunk_reviewed(0, 0));
+    assert!(
+        app.session.files[&PathBuf::from("test.rs")]
+            .reviewed_hunks
+            .is_empty()
+    );
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::HunkHeader {
+            file_idx: 0,
+            hunk_idx: 0
+        }
+    ));
 }
 
 #[test]
@@ -754,6 +831,23 @@ fn changed_hunk_content_drops_the_override() {
 
     assert!(app.is_hunk_reviewed(0, 0));
     assert!(!hunk_body_shown(&app, 0));
+}
+
+#[test]
+fn changed_hunk_content_drops_the_collapse() {
+    let mut app = app_with_two_open_hunks();
+    press_enter(&mut app);
+    assert!(!hunk_body_shown(&app, 0));
+
+    // The hunk's content changes under the fold: the new content has no
+    // override, so it falls back to its default, open as it is unreviewed.
+    let mut changed = make_hunk(1, 3);
+    changed.lines[0].content = "edited".to_string();
+    app.diff_files[0].hunks[0] = changed;
+    app.rebuild_annotations();
+
+    assert!(!app.is_hunk_reviewed(0, 0));
+    assert!(hunk_body_shown(&app, 0));
 }
 
 #[test]

@@ -2444,7 +2444,7 @@ pub fn handle_diff_action(app: &mut App, action: Action) {
                         app.collapse_gap(gap_id);
                     }
                 }
-            } else if !app.toggle_reviewed_hunk_open() {
+            } else if !app.toggle_hunk_collapse() {
                 app.guide_toggle_open_from_chunk_header(); // guide:
             }
         }

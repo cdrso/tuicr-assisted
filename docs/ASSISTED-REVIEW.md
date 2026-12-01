@@ -39,7 +39,7 @@ JetBrains Research, ESEM 2026, [arXiv:2606.01969](https://arxiv.org/abs/2606.019
 | Term | Meaning |
 |---|---|
 | Diff | The changes under review: the working tree (`-w`), a commit range (`-r`), or a pull request |
-| Hunk | A block of changed lines in one file, with a few unchanged lines around it. Its header row, for example `@@ -12,7 +12,9 @@`, gives the first line number and the line count on the old and the new side. `R` marks a hunk reviewed, which collapses it to its header; `Enter` on the header opens it again without changing the mark |
+| Hunk | A block of changed lines in one file, with a few unchanged lines around it. Its header row, for example `@@ -12,7 +12,9 @@`, gives the first line number and the line count on the old and the new side. `R` marks a hunk reviewed, which collapses it to its header; `Enter` on the header opens or closes it, reviewed or not, without changing the mark |
 | Context | The unchanged lines between hunks. tuicr hides them; `Enter` on an `↑ expand` or `↓ expand` row shows up to 20 more |
 | Author | The agent that made the change. It may add the task, a summary, a walkthrough and claims to the file |
 | AI review | A second model run, separate from the author, that reads the diff without seeing the conversation that produced it. It writes the chunks, the risk ratings and the findings. The file format calls it `judge` |

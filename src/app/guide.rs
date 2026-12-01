@@ -1071,7 +1071,7 @@ impl App {
         }
         let mut changed = self.reveal_file_if_collapsed(file_idx);
         if let Some(h) = stop.hunk_idx
-            && self.is_hunk_reviewed(file_idx, h)
+            && self.should_collapse_hunk(file_idx, h)
         {
             self.reveal_reviewed_hunk(file_idx, h);
             changed = true;
@@ -1150,8 +1150,7 @@ impl App {
             .map_or("\u{2014}".to_string(), |c| c.id.clone())
     }
 
-    /// `Enter` on a `┄ C1 …` chunk header row of a reviewed hunk opens or closes that hunk, like `Enter` on its
-    /// `✓ @@` row. Returns false (cursor untouched) off such a row.
+    /// `Enter` on a `┄ C1 …` chunk header row opens or closes the hunk below it, like `Enter` on its `@@` row. Returns false (cursor untouched) off such a row.
     pub fn guide_toggle_open_from_chunk_header(&mut self) -> bool {
         let Some(&AnnotatedLine::GuideChunkHeader {
             file_idx, hunk_idx, ..
@@ -1164,7 +1163,7 @@ impl App {
         };
         let back = self.diff_state.cursor_line;
         self.diff_state.cursor_line = header_line;
-        if !self.toggle_reviewed_hunk_open() {
+        if !self.toggle_hunk_collapse() {
             self.diff_state.cursor_line = back;
             return false;
         }
@@ -1205,7 +1204,7 @@ impl App {
             let was_reviewed = review.reviewed;
             match (stop.hunk_idx, key) {
                 (Some(_), Some(key)) => {
-                    self.open_reviewed_hunks
+                    self.hunk_collapse_override
                         .remove(&(stop.path.clone(), key.clone()));
                     if approve {
                         review.reviewed_hunks.insert(key);

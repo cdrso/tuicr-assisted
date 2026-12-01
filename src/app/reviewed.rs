@@ -612,56 +612,56 @@ impl App {
             .map(|file| file.display_path().clone());
     }
 
-    /// Whether a reviewed hunk should currently hide its body. Summary jumps
-    /// may temporarily reveal one reviewed hunk without changing the persisted
-    /// reviewed marker used by [`Self::is_hunk_reviewed`].
+    /// Whether a hunk should currently hide its body. A summary or tour jump
+    /// may temporarily reveal one hunk, which outranks everything so the
+    /// jump lands on a drawn row; otherwise an `Enter` override decides, and
+    /// without one a reviewed hunk is collapsed and any other is open. The
+    /// persisted reviewed marker read by [`Self::is_hunk_reviewed`] is never
+    /// changed by any of this.
     pub fn should_collapse_hunk(&self, file_idx: usize, hunk_idx: usize) -> bool {
-        if !self.is_hunk_reviewed(file_idx, hunk_idx) {
+        let Some(target) = self.hunk_review_target(file_idx, hunk_idx) else {
+            return self.is_hunk_reviewed(file_idx, hunk_idx);
+        };
+        if self.revealed_reviewed_hunk.as_ref() == Some(&target) {
             return false;
         }
-
-        self.hunk_review_target(file_idx, hunk_idx)
-            .is_none_or(|target| {
-                self.revealed_reviewed_hunk.as_ref() != Some(&target)
-                    && !self.open_reviewed_hunks.contains(&target)
-            })
+        self.hunk_collapse_override
+            .get(&target)
+            .copied()
+            .unwrap_or_else(|| self.is_hunk_reviewed(file_idx, hunk_idx))
     }
 
-    /// Open or close the reviewed hunk whose header is under the cursor,
-    /// without touching its reviewed mark. Returns false when the cursor is
-    /// not on the header of a reviewed hunk.
-    pub fn toggle_reviewed_hunk_open(&mut self) -> bool {
+    /// Open or close the hunk whose header is under the cursor, without
+    /// touching its reviewed mark. Returns false when the cursor is not on a
+    /// hunk header.
+    pub fn toggle_hunk_collapse(&mut self) -> bool {
         let Some(AnnotatedLine::HunkHeader { file_idx, hunk_idx }) =
             self.line_annotations.get(self.diff_state.cursor_line)
         else {
             return false;
         };
         let (file_idx, hunk_idx) = (*file_idx, *hunk_idx);
-        if !self.is_hunk_reviewed(file_idx, hunk_idx) {
-            return false;
-        }
         let Some(target) = self.hunk_review_target(file_idx, hunk_idx) else {
             return false;
         };
         let was_collapsed = self.should_collapse_hunk(file_idx, hunk_idx);
+        // An explicit `Enter` replaces a jump's reveal, which would otherwise
+        // outrank the override and swallow the keypress.
         if self.revealed_reviewed_hunk.as_ref() == Some(&target) {
             self.revealed_reviewed_hunk = None;
         }
-        if was_collapsed {
-            self.open_reviewed_hunks.insert(target);
-        } else {
-            self.open_reviewed_hunks.remove(&target);
-        }
+        self.hunk_collapse_override.insert(target, !was_collapsed);
         self.rebuild_annotations();
         // Opening adds a gap row above the header, so the row index moved.
         if let Some(header_line) = self.hunk_header_line(file_idx, hunk_idx) {
             self.diff_state.cursor_line = header_line;
         }
         self.ensure_cursor_visible();
-        self.set_message(if was_collapsed {
-            "Hunk expanded (still reviewed)"
-        } else {
-            "Hunk collapsed"
+        let reviewed = self.is_hunk_reviewed(file_idx, hunk_idx);
+        self.set_message(match (was_collapsed, reviewed) {
+            (true, true) => "Hunk expanded (still reviewed)",
+            (true, false) => "Hunk expanded",
+            (false, _) => "Hunk collapsed",
         });
         true
     }
@@ -704,8 +704,8 @@ impl App {
         };
 
         // Marking a hunk (or unmarking it) restates how it should look, so an
-        // `Enter` open from before must not keep it open.
-        self.open_reviewed_hunks
+        // `Enter` collapse or open from before must not outlive it.
+        self.hunk_collapse_override
             .remove(&(path.clone(), key.clone()));
         let Some(review) = self.session.get_file_mut(&path) else {
             return;

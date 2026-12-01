@@ -408,7 +408,7 @@ impl App {
             self.reveal_file_if_collapsed(file_idx);
         }
         if let Some((file_idx, hunk_idx)) = target_hunk
-            && self.is_hunk_reviewed(file_idx, hunk_idx)
+            && self.should_collapse_hunk(file_idx, hunk_idx)
         {
             self.reveal_reviewed_hunk(file_idx, hunk_idx);
         }
@@ -791,10 +791,10 @@ impl App {
         let had_overrides = scope == ClearScope::CommentsAndReviewed
             && (!self.collapse_override.is_empty()
                 || self.revealed_reviewed_file.is_some()
-                || !self.open_reviewed_hunks.is_empty());
+                || !self.hunk_collapse_override.is_empty());
         if scope == ClearScope::CommentsAndReviewed {
             self.collapse_override.clear();
-            self.open_reviewed_hunks.clear();
+            self.hunk_collapse_override.clear();
             self.revealed_reviewed_file = None;
         }
         if had_overrides && cleared == 0 && unreviewed == 0 && !description_unreviewed {

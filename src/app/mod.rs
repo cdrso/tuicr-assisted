@@ -1559,10 +1559,12 @@ pub struct App {
     /// comment from the summary view. The persisted reviewed marker is left
     /// untouched; this is only a presentation override.
     pub revealed_reviewed_hunk: Option<(PathBuf, String)>,
-    /// Reviewed hunks the user opened with `Enter` on their header, keyed by
-    /// the hunk's review target (path and content key) so an edited hunk falls
-    /// back to collapsed. In memory only; `R` and `:clear` drop entries.
-    pub open_reviewed_hunks: HashSet<(PathBuf, String)>,
+    /// A hunk's `Enter` collapse state (`true` = collapsed), keyed by the
+    /// hunk's review target (path and content key) so an edited hunk falls
+    /// back to its default, like [`CollapseOverride`] does for a file. The
+    /// default is collapsed when reviewed and open otherwise. In memory only;
+    /// `R` and `:clear` drop entries.
+    pub hunk_collapse_override: HashMap<(PathBuf, String), bool>,
     /// Set when `j` (or down arrow) tries to overflow past the last line
     /// of the current file in single-file view. The first overflow press
     /// arms the flag and parks the cursor on max; a deliberate second

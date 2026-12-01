@@ -1913,6 +1913,74 @@ mod tests {
     }
 
     #[test]
+    fn should_agree_on_rows_for_manually_collapsed_unreviewed_hunks() {
+        // `Enter` can fold a hunk that is not reviewed: its header keeps the
+        // plain `@@` row (no `✓`), and annotation rows, drawn rows (both
+        // renderers) and the height calculation agree for every pairing.
+        for second_start in [100u32, 40] {
+            for (fold0, fold1) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut app = make_app();
+                let idx = code_idx(&app);
+                app.diff_files[idx].hunks[1].new_start = second_start;
+                app.file_line_count_cache.insert(idx, 10101);
+                for (hunk_idx, fold) in [(0, fold0), (1, fold1)] {
+                    if fold {
+                        let key = app.diff_files[idx].hunk_review_key(hunk_idx).unwrap();
+                        let path = app.diff_files[idx].display_path().clone();
+                        app.hunk_collapse_override.insert((path, key), true);
+                    }
+                }
+                app.rebuild_annotations();
+                for hunk_idx in 0..2 {
+                    assert!(!app.is_hunk_reviewed(idx, hunk_idx));
+                }
+                let annotated_stubs = app
+                    .line_annotations
+                    .iter()
+                    .filter(|a| {
+                        matches!(
+                            a,
+                            AnnotatedLine::Expander { .. } | AnnotatedLine::HiddenLines { .. }
+                        )
+                    })
+                    .count();
+                let annotated_bodies = app
+                    .line_annotations
+                    .iter()
+                    .filter(|a| matches!(a, AnnotatedLine::DiffLine { file_idx, .. } if *file_idx == idx))
+                    .count();
+                assert_eq!(
+                    app.total_lines(),
+                    app.line_annotations.len(),
+                    "height {second_start} {fold0} {fold1}"
+                );
+                for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+                    let rows = shared_builder_rows(&mut app, mode);
+                    let stubs = rows
+                        .iter()
+                        .filter(|(kind, _)| matches!(*kind, "Expander" | "HiddenLines"))
+                        .count();
+                    assert_eq!(
+                        stubs, annotated_stubs,
+                        "{mode:?} start {second_start} folded {fold0} {fold1}"
+                    );
+                    let headers: Vec<_> = rows
+                        .iter()
+                        .filter(|(kind, _)| *kind == "HunkHeader")
+                        .collect();
+                    assert!(
+                        headers.iter().all(|(_, text)| !text.contains('\u{2713}')),
+                        "{mode:?}: an unreviewed hunk drew a check mark: {headers:?}"
+                    );
+                }
+                if fold0 && fold1 {
+                    assert_eq!(annotated_bodies, 0, "both folded: no body rows");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn should_draw_identical_shared_rows_for_reviewed_file_in_both_renderers() {
         // Collapsed continuous view, then single-file view with the banner.
         let mut app = make_app();

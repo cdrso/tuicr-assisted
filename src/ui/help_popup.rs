@@ -245,7 +245,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 "  Enter     ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Expand/collapse context (20 lines); open/close reviewed hunk"),
+            Span::raw("Expand/collapse context (20 lines); open/close hunk"),
         ]),
         Line::from(vec![
             Span::styled(
