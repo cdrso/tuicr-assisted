@@ -693,6 +693,9 @@ pub enum DiffSource {
     /// variants; keeping it inline would balloon `DiffSource` for every
     /// local-review caller.
     PullRequest(Box<PullRequestDiffSource>),
+    /// Static unified diff piped in on stdin (`pager.diff = tuicr`).
+    /// A snapshot: nothing to reload or watch.
+    Piped,
 }
 
 impl DiffSource {
@@ -2242,6 +2245,24 @@ struct RevisionReview {
     // Reloads use the original base when fetching the same commits.
     range: ResolvedRevisionRange<'static>,
     draft_paths: Vec<PathBuf>,
+    /// The expression the user passed to `-r`, kept so `:reload` can resolve
+    /// it again after HEAD advances. `None` for sessions reconstructed from
+    /// disk, where only the resolved commits are known.
+    spec: Option<String>,
+}
+
+/// Result of re-resolving the `-r` expression on `:reload`.
+pub(crate) enum RevisionRefresh {
+    /// The active review was not opened from a revision expression.
+    NotApplicable,
+    /// The expression still names the same commits and diff boundary.
+    Unchanged,
+    /// The range moved and the review was reloaded in place.
+    Reloaded {
+        file_count: usize,
+        invalidated: usize,
+        added_commits: usize,
+    },
 }
 
 pub struct AppStartupOptions<'a> {
@@ -2276,6 +2297,8 @@ pub struct AppStartupOptions<'a> {
     /// `ForgeRepository`. When `Some`, the canonical resolver short-circuits
     /// the `gh api` parent lookup and uses this value directly.
     pub repo_url_override: Option<ForgeRepository>,
+    /// Unified diff piped in on stdin (`pager.diff = tuicr`).
+    pub stdin_diff: Option<&'a str>,
 }
 
 impl AppStartupOptions<'_> {

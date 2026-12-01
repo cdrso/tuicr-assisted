@@ -8,7 +8,27 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, FocusedPanel, InputMode};
-use crate::input::{Action, GuideAction};
+use crate::input::Action;
+
+/// Review-guide tour actions (`>` / `<`); bound only while a guide is loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideAction {
+    NextStop,
+    PrevStop,
+    Approve,
+    NextFinding,
+    PrevFinding,
+    TogglePanel,
+    PanelDown,
+    PanelUp,
+    PanelEnter,
+    PanelScrollDown,
+    PanelScrollUp,
+    /// `p`: copy the finding at the cursor into the reviewer's own comment.
+    Promote,
+    /// `?` in the Guide panel: show or hide the "How does this work?" section.
+    PanelHelp,
+}
 
 /// D26: the guide keys and the hint prefix exist only while a guide is loaded and its decorations are on
 /// (`:assisted off` gives plain tuicr back).

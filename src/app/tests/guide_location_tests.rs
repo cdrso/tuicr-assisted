@@ -2,6 +2,7 @@
 
 use crate::app::*;
 use crate::forge::traits::PrSessionKey;
+use crate::input::GuideAction;
 use crate::model::{DiffHunk, FileStatus, LineOrigin};
 use crate::vcs::traits::{ResolvedRevisionRange, VcsType};
 use crate::vcs::{GitBackend, GitBackendPreference, VcsDiffOptions};
@@ -19,6 +20,14 @@ impl VcsBackend for FakeVcs {
     }
     fn get_working_tree_diff(&self, _hl: &SyntaxHighlighter) -> Result<Vec<DiffFile>> {
         Ok(self.files.lock().unwrap().clone())
+    }
+    fn resolve_revision_range(&self, revisions: &str) -> Result<ResolvedRevisionRange<'static>> {
+        GitBackend::discover_from(
+            &self.info.root_path,
+            GitBackendPreference::Libgit2,
+            VcsDiffOptions::default(),
+        )?
+        .resolve_revision_range(revisions)
     }
     fn get_commit_range_diff(
         &self,
@@ -209,6 +218,7 @@ fn open_range(app: &mut App, root: &Path, revisions: &str) {
     app.revision_review = Some(RevisionReview {
         range,
         draft_paths: Vec::new(),
+        spec: Some(revisions.to_string()),
     });
     app.rebuild_annotations();
 }
@@ -348,6 +358,66 @@ fn no_git_directory_means_no_location() {
     assert_eq!(location(&app), None);
 }
 
+/// `--stdin`: a piped diff has no old side to key a file on, so it gets no location, like `--file` and `-A`.
+#[test]
+fn a_piped_diff_has_no_location_and_the_guide_code_survives_it() {
+    let diff = "diff --git a/src/a.rs b/src/a.rs\nindex 111..222 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n fn main() {\n-    let x = 0;\n+    let x = 1;\n";
+    let vcs = crate::vcs::stdin::StdinBackend::new(diff.to_string()).unwrap();
+    let vcs_info = vcs.info().clone();
+    let files = vcs
+        .get_working_tree_diff(Theme::dark().syntax_highlighter())
+        .unwrap();
+    let session = ReviewSession::new(
+        vcs_info.root_path.clone(),
+        vcs_info.head_commit.clone(),
+        vcs_info.branch_name.clone(),
+        SessionDiffSource::WorkingTree,
+    );
+    let mut app = App::build(
+        Box::new(vcs),
+        vcs_info,
+        Theme::dark(),
+        None,
+        false,
+        files,
+        session,
+        DiffSource::Piped,
+        InputMode::Normal,
+        Vec::new(),
+        None,
+        None,
+    )
+    .expect("build app");
+
+    app.start_guide_location();
+    assert_eq!(location(&app), None);
+    assert_eq!(app.guide.path, None);
+    app.run_guide_command("path");
+    assert_eq!(
+        message(&app),
+        "no assisted-review location (not a git repository)"
+    );
+    app.rebuild_annotations();
+    assert_eq!(location(&app), None);
+
+    // A file loaded by hand still works on a piped diff, and every tour action is safe.
+    let _dir = load_text(&mut app, &final_guide());
+    assert!(app.guide_loaded());
+    app.rebuild_annotations();
+    for a in [
+        GuideAction::NextStop,
+        GuideAction::PrevStop,
+        GuideAction::Approve,
+        GuideAction::NextFinding,
+        GuideAction::PrevFinding,
+        GuideAction::Promote,
+    ] {
+        app.handle_guide_action(a);
+    }
+    app.run_guide_command("reload");
+    app.run_guide_command("");
+}
+
 #[test]
 fn narrowing_the_commit_selector_keeps_the_path() {
     let h = history();
@@ -401,6 +471,43 @@ fn a_target_change_switches_the_path_and_drops_the_old_file() {
         InputMode::Normal,
         "the panel of the dropped file closes"
     );
+}
+
+/// `:reload` re-resolves a symbolic range (#1010). BASE stays the old side of the range as opened: the
+/// resolved A of `A..B`. When A moved, the location changes like any target change; when only B moved it does not.
+#[test]
+fn reload_of_a_symbolic_range_keeps_base_as_the_resolved_old_side() {
+    let reviews = tempfile::tempdir().unwrap();
+    crate::persistence::storage::set_test_reviews_dir(Some(reviews.path().to_path_buf()));
+    let h = history();
+    let root = h.dir.path();
+    let (mut app, _) = app_at(root, two_files());
+    app.start_guide_location();
+    open_range(&mut app, root, "main..feature");
+    assert_eq!(location(&app), Some(since(root, &h.c2)), "A is main");
+    write(&since(root, &h.c2), &final_guide());
+    assert!(app.poll_guide_changes());
+    assert!(app.guide_loaded());
+
+    // Only B moves: the old side is still A, so the file stays.
+    git_in(root, &["checkout", "-q", "feature"]);
+    commit_file(root, "feature2.txt", "more\n");
+    git_in(root, &["checkout", "-q", "main"]);
+    app.refresh_revision_range().unwrap();
+    assert_eq!(location(&app), Some(since(root, &h.c2)));
+    assert!(app.guide_loaded(), "B moved, BASE did not");
+
+    // A moves: the new resolved A is the base, the old file is dropped and the new path is watched.
+    let c3 = commit_file(root, "three.txt", "three\n");
+    assert!(matches!(
+        app.refresh_revision_range().unwrap(),
+        RevisionRefresh::Reloaded { .. }
+    ));
+    assert_eq!(location(&app), Some(since(root, &c3)));
+    assert_eq!(app.guide.path, location(&app));
+    assert!(!app.guide_loaded(), "the old target's file is dropped");
+
+    crate::persistence::storage::set_test_reviews_dir(None);
 }
 
 #[test]
