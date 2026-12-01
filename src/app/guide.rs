@@ -1244,7 +1244,19 @@ impl App {
             (None, false) => -1,
         };
         let step: isize = if forward { 1 } else { -1 };
+        // Every press must visibly move: a stop that lands on the row the cursor is already on (several stops
+        // behind one collapsed file header) is passed over, and the bookmark goes past it. With no current stop
+        // (`from` is `None`: a fresh start) the first landing counts, wherever the cursor was.
+        let before = (
+            self.diff_state.cursor_line,
+            self.diff_state.scroll_offset,
+            self.diff_state.current_file_idx,
+        );
+        let mut passed: Option<usize> = None;
         loop {
+            if (idx < 0 || idx as usize >= tour.len()) && passed.is_some() {
+                self.guide.tour_pos = passed;
+            }
             if idx < 0 {
                 self.set_message("start of tour");
                 return;
@@ -1258,7 +1270,21 @@ impl App {
             }
             let (ci, si) = tour[idx as usize];
             let stop = self.guide.loaded.as_ref().unwrap().anchored.chunks[ci].stops[si].clone();
-            match self.guide_land_on(&stop) {
+            match self.guide_land_on(&stop, false) {
+                Ok(())
+                    if from.is_some()
+                        && (
+                            self.diff_state.cursor_line,
+                            self.diff_state.current_file_idx,
+                        ) == (before.0, before.2) =>
+                {
+                    (
+                        self.diff_state.cursor_line,
+                        self.diff_state.scroll_offset,
+                        self.diff_state.current_file_idx,
+                    ) = before;
+                    passed = Some(idx as usize);
+                }
                 Ok(()) => {
                     self.guide.tour_pos = Some(idx as usize);
                     return;
@@ -1270,9 +1296,13 @@ impl App {
     }
 
     /// Move the cursor to a stop (docs/ASSISTED-REVIEW.md). `Err(message)` when the stop cannot be shown.
+    /// `open` says whether the landing may open what is collapsed: tour moves pass `false` and land on the stop's
+    /// hunk header, or on its file header when the whole file is collapsed; a jump to a line inside the hunk
+    /// passes `true`, because that line must be on screen.
     fn guide_land_on(
         &mut self,
         stop: &crate::guide::anchor::Stop,
+        open: bool,
     ) -> std::result::Result<(), String> {
         let Some(file_idx) = self
             .diff_files
@@ -1287,17 +1317,29 @@ impl App {
                 stop.path.display()
             ));
         }
-        let mut changed = self.reveal_file_if_collapsed(file_idx);
-        if let Some(h) = stop.hunk_idx
-            && self.should_collapse_hunk(file_idx, h)
-        {
-            self.reveal_reviewed_hunk(file_idx, h);
-            changed = true;
-        }
-        if changed {
-            self.rebuild_annotations();
+        if open {
+            let mut changed = self.reveal_file_if_collapsed(file_idx);
+            if let Some(h) = stop.hunk_idx
+                && self.should_collapse_hunk(file_idx, h)
+            {
+                self.reveal_reviewed_hunk(file_idx, h);
+                changed = true;
+            }
+            if changed {
+                self.rebuild_annotations();
+            }
         }
         self.jump_to_file(file_idx);
+        // A collapsed file is only its header row; `jump_to_file` steps past that row as a decoration, so the
+        // cursor goes back onto it.
+        if self.should_collapse_file(file_idx)
+            && let Some(line) = self.line_annotations.iter().position(
+                |a| matches!(a, AnnotatedLine::FileHeader { file_idx: f } if *f == file_idx),
+            )
+        {
+            self.diff_state.cursor_line = line;
+            self.diff_state.scroll_offset = line.min(self.max_scroll_offset());
+        }
         if let Some(h) = stop.hunk_idx
             && let Some(line) = self.hunk_header_line(file_idx, h)
         {
@@ -1525,6 +1567,23 @@ impl App {
         if let Some(anchor) = &cursor_anchor {
             self.restore_guide_cursor_anchor(anchor);
         }
+        // The tour can leave the cursor on the header of a collapsed file. When unapproving opens that file, move
+        // to the chunk's hunk in it, so the cursor is on a stop again.
+        if let Some(&AnnotatedLine::FileHeader { file_idx }) =
+            self.line_annotations.get(self.diff_state.cursor_line)
+            && !self.should_collapse_file(file_idx)
+            && let Some(line) = stops
+                .iter()
+                .filter(|s| {
+                    self.diff_files
+                        .get(file_idx)
+                        .is_some_and(|f| *f.display_path() == s.path)
+                })
+                .find_map(|s| s.hunk_idx)
+                .and_then(|h| self.hunk_header_line(file_idx, h))
+        {
+            self.move_cursor_to_annotation(line);
+        }
         // Approving can hide the cursor's file (hide-reviewed): follow upstream's advance behaviour.
         let cursor_file = self.diff_state.current_file_idx;
         if !self.file_idx_passes_filter(cursor_file) {
@@ -1674,7 +1733,7 @@ const PANEL_RISK_W: usize = 12;
 const PANEL_HUNKS_W: usize = 8;
 
 /// One line of the fixed "How does this work?" copy (SPEC A4). Not read from the guide file.
-enum HelpLine {
+pub(in crate::app) enum HelpLine {
     /// Section label (`HELP_HEADINGS`).
     Heading(&'static str),
     /// Flowed paragraph, indented two columns.
@@ -1694,7 +1753,7 @@ pub const HELP_HEADINGS: [&str; 7] = [
     "Keys",
 ];
 
-const HELP_COPY: &[HelpLine] = &[
+pub(in crate::app) const HELP_COPY: &[HelpLine] = &[
     HelpLine::Heading("Trust calibration"),
     HelpLine::Para(
         "A change written by an AI agent shows every line with the same confidence, and the agent cannot reliably say afterwards which parts it was unsure about. Reviewers then read every line with the same care, which is slow, or skim, which misses the risky parts. Trust calibration means spending review effort in proportion to the risk of each part of the change: read the risky parts closely, check the routine parts quickly, and know which is which before you start. The idea comes from the paper Trust-Calibrated Code Review (Lund University and JetBrains Research, 2026).",
@@ -1743,28 +1802,28 @@ const HELP_COPY: &[HelpLine] = &[
     HelpLine::Row(
         "Priority",
         "H read closely \u{b7} M careful read \u{b7} L quick check \u{b7} ? not assessed",
-        13,
+        15,
     ),
     HelpLine::Row(
         "",
         "the assistant's estimate of risk: how likely a part is to be wrong and how much that matters.",
-        13,
+        15,
     ),
-    HelpLine::Row("", "? does not mean low, and L does not mean safe.", 13),
+    HelpLine::Row("", "? does not mean low, and L does not mean safe.", 15),
     HelpLine::Row(
         "Findings",
         "\u{25b2} high priority \u{b7} \u{25b3} worth a look \u{b7} \u{2713} looks handled",
-        13,
+        15,
     ),
     HelpLine::Row(
         "Claims",
         "the author's account of the change; the assistant tests each one.",
-        13,
+        15,
     ),
     HelpLine::Row(
         "Not looked at",
         "files the assistant did not examine; read them yourself.",
-        13,
+        15,
     ),
     HelpLine::Para(
         "Priorities and findings are pointers, not verdicts. Only your own comments are exported.",
@@ -2014,7 +2073,7 @@ impl App {
         }
     }
 
-    /// Enter on a chunk: its first unreviewed stop, else its first stop, through `guide_land_on` (D27).
+    /// Enter on a chunk: its first unreviewed stop, else its first stop, through `guide_land_on` (D27); it opens nothing.
     fn guide_panel_go_chunk(&mut self, chunk_pos: usize) {
         if !self.guide_chunk_has_stops(chunk_pos) {
             self.set_message("assisted review: no stops in this chunk");
@@ -2047,7 +2106,7 @@ impl App {
             .position(|s| !self.guide_stop_reviewed(s))
             .unwrap_or(0);
         let tour_idx = tour.iter().position(|&(c, s)| c == chunk_pos && s == si);
-        self.guide_land_on(&stops[si])?;
+        self.guide_land_on(&stops[si], false)?;
         self.guide.tour_pos = tour_idx;
         Ok(())
     }
@@ -2074,7 +2133,8 @@ impl App {
         self.guide_go_to_finding(&finding, &anchored);
     }
 
-    /// Reach the finding's hunk like a tour stop, then the row whose line number matches on its side.
+    /// Reach the finding's hunk like a tour stop (opening it, as the line must be on screen), then the row whose line
+    /// number matches on its side.
     fn guide_go_to_finding(
         &mut self,
         finding: &crate::guide::model::Finding,
@@ -2085,7 +2145,7 @@ impl App {
             path: anchored.path.clone(),
             hunk_idx: Some(anchored.hunk_idx),
         };
-        if let Err(msg) = self.guide_land_on(&stop) {
+        if let Err(msg) = self.guide_land_on(&stop, true) {
             self.set_message(msg);
             return;
         }
@@ -2240,9 +2300,15 @@ impl App {
                     }
                     HelpLine::Row(label, t, col) => {
                         let label = label.replace("<leader>", &self.leader_key.to_string());
-                        let pad = col.saturating_sub(label.width());
+                        // A label as wide as its column still gets a two-column gap, and the wrapped lines
+                        // line up with where its text starts.
+                        let pad = match col.saturating_sub(label.width()) {
+                            0 => 2,
+                            gap => gap,
+                        };
                         let prefix = format!("  {label}{}", " ".repeat(pad));
-                        for text in wrap_block(&prefix, *col + 2, t, w, usize::MAX) {
+                        let indent = prefix.width();
+                        for text in wrap_block(&prefix, indent, t, w, usize::MAX) {
                             rows.push(PanelRow { text, target: None });
                         }
                     }

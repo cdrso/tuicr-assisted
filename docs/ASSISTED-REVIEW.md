@@ -212,7 +212,13 @@ While a file is loaded, these keys walk the tour. They do not exist without a fi
 
 The tour is the chunks' stops in file order, then the implicit "Not in any chunk" chunk. A stop is a hunk (or a
 whole file, for a binary or hunk-less file); `>` and `<` put the cursor on its hunk header, honouring
-`hunk_jump_align`, and cross files, including in single-file view. Collapsed or reviewed targets are opened first.
+`hunk_jump_align`, and cross files, including in single-file view. Moving along the tour never opens anything: a stop
+that is collapsed (reviewed, or closed with `Enter`) stays collapsed and the cursor lands on its header row; when the
+stop's whole file is collapsed (reviewed, generated, or closed with `Space`), the cursor lands on that file's header
+row. `Enter` on the header opens it. The same holds for `a` moving on to the next chunk and for `Enter` on a chunk in
+the Overview panel. `f` / `F` and `Enter` on a finding do open the hunk, because they go to a line inside it.
+Every `>` / `<` press moves the cursor: a stop that would land on the row the cursor is already on (several stops
+behind one collapsed file header) is passed over.
 `>` goes to the stop after the one under the cursor; if the cursor is not on a stop (you scrolled away), it
 continues from the last stop the tour reached (the bookmark); with no bookmark, it goes to the first stop. `<`
 mirrors this. A hunk that belongs to several chunks counts as its occurrence at or after the bookmark.
@@ -265,8 +271,8 @@ Each assistant finding that is anchored to a diff line shows as read-only rows d
   in the Overview panel. A finding whose line has no row in any hunk shows under the file header. Rows inside a
   reviewed (collapsed) hunk are hidden with it.
 - `:assisted findings` hides and shows the rows (default shown); `:assisted off` hides them with everything else.
-- `f` / `F` move to the next / previous anchored finding in diff order, landing like a tour stop (the hunk opens, the
-  cursor goes to the finding's line). No wrap-around: at the ends the message is `last finding` / `first finding`;
+- `f` / `F` move to the next / previous anchored finding in diff order, landing like a tour stop, except that the hunk
+  opens (the cursor goes to the finding's line). No wrap-around: at the ends the message is `last finding` / `first finding`;
   with no anchored finding, `no findings in the diff`. Like the other assisted-review keys they exist only while a
   file is loaded and shown.
 - The rows are read-only and never reach the export.

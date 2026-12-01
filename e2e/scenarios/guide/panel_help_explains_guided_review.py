@@ -2,7 +2,7 @@
 # The Overview panel has a "How does this work?" section that explains the approach: `?` in the panel expands it, Esc
 # closes the panel, and `:assisted help` opens the panel with the section expanded again. The section starts with
 # "Trust calibration" and "The approach" and has a "Terms" part that defines hunk, chunk and the other words the
-# panel uses.
+# panel uses. "Reading it" lists "Not looked at" with a gap before its text (the label used to fill its column).
 import json
 import os
 from pathlib import Path
@@ -39,5 +39,8 @@ def main(s: Scenario) -> None:
     tui.wait_for("a block of changed lines")
     tui.wait_for("Chunk")
     tui.wait_for("one logical part of the change")
+    # A label as wide as its column still has a gap before its text ("Not looked at files ...", user report 12-02).
+    tui.keys("PageDown")
+    tui.wait_for(r"Not looked at +files the assistant did not examine").reject(r"Not looked atfiles")
     tui.keys("Escape").wait_gone("Trust-Calibrated Code Review")
     tui.quit()

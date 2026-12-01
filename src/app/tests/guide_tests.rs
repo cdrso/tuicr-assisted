@@ -679,8 +679,40 @@ fn next_stop_in_single_file_view_switches_file() {
     assert_eq!(cursor_hunk(&app), Some((0, 0)));
 }
 
+// ---- T24: the tour never opens what is collapsed ----
+
+/// `src/long.rs` with two far-apart hunks, C1 on hunk 0 and C2 on hunk 1, plus `extra` top-level JSON members.
+fn far_guide(extra: &str) -> String {
+    format!(
+        r#"{{"assisted_version":1,"chunks":[
+          {{"id":"C1","title":"T C1","ranges":[{{"file":"src/long.rs","side":"new","start":31,"end":31}}]}},
+          {{"id":"C2","title":"T C2","ranges":[{{"file":"src/long.rs","side":"new","start":100,"end":101}}]}}]{extra}}}"#
+    )
+}
+
+/// Hunk 1 of `src/long.rs` folded by hand (an `Enter` override, not reviewed).
+fn fold_far_hunk(app: &mut App, hunk_idx: usize) {
+    let key = app.diff_files[0].hunk_review_key(hunk_idx).unwrap();
+    let path = app.diff_files[0].display_path().clone();
+    app.hunk_collapse_override.insert((path, key), true);
+    app.rebuild_annotations();
+}
+
+/// True when the hunk shows no code row.
+fn hunk_body_hidden(app: &App, file: usize, hunk: usize) -> bool {
+    !app.line_annotations.iter().any(|a| {
+        matches!(
+            a,
+            AnnotatedLine::DiffLine { file_idx, hunk_idx, .. }
+                | AnnotatedLine::SideBySideLine { file_idx, hunk_idx, .. }
+                if (*file_idx, *hunk_idx) == (file, hunk)
+        )
+    })
+}
+
+/// The user's report of 12-02: `>` takes the cursor to a reviewed hunk's `@@` row and leaves the hunk shut.
 #[test]
-fn next_stop_reveals_reviewed_hunk() {
+fn next_stop_keeps_a_reviewed_hunk_collapsed() {
     let (mut app, _) = app();
     let _dir = load_two(&mut app);
     let key = app.diff_files[1].hunk_review_key(0).unwrap();
@@ -694,13 +726,20 @@ fn next_stop_reveals_reviewed_hunk() {
     assert!(app.should_collapse_hunk(1, 0));
     app.guide_next_stop();
     app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)), "cursor on the @@ row");
+    assert!(app.should_collapse_hunk(1, 0), "still collapsed");
+    assert!(app.revealed_reviewed_hunk.is_none(), "nothing was revealed");
+    assert!(hunk_body_hidden(&app, 1, 0), "no code row is shown");
+    app.guide_prev_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)));
+    app.guide_next_stop();
     assert_eq!(cursor_hunk(&app), Some((1, 0)));
-    assert!(!app.should_collapse_hunk(1, 0), "target hunk is revealed");
+    assert!(app.should_collapse_hunk(1, 0), "also going back and forth");
 }
 
-/// A hunk folded with `Enter` (not reviewed) is as shut as a reviewed one: a tour jump onto its stop opens it.
+/// A hunk folded with `Enter` (not reviewed) stays folded when the tour lands on it.
 #[test]
-fn tour_landing_opens_a_manually_collapsed_hunk() {
+fn next_stop_keeps_a_hand_collapsed_hunk_collapsed() {
     let (mut app, _) = app();
     let _dir = load_two(&mut app);
     let key = app.diff_files[1].hunk_review_key(0).unwrap();
@@ -712,8 +751,182 @@ fn tour_landing_opens_a_manually_collapsed_hunk() {
     app.guide_next_stop();
     app.guide_next_stop();
     assert_eq!(cursor_hunk(&app), Some((1, 0)));
-    assert!(!app.should_collapse_hunk(1, 0), "target hunk is revealed");
+    assert!(app.should_collapse_hunk(1, 0), "still collapsed");
+    assert!(app.revealed_reviewed_hunk.is_none());
+    assert!(hunk_body_hidden(&app, 1, 0));
     assert!(!app.is_hunk_reviewed(1, 0), "and not reviewed by the jump");
+}
+
+/// A stop in a collapsed file lands on the file's header row; the file stays collapsed.
+#[test]
+fn next_stop_into_a_collapsed_file_lands_on_the_file_header() {
+    let (mut app, _) = app();
+    let _dir = load_two(&mut app);
+    let path = app.diff_files[1].display_path().clone();
+    app.session.get_file_mut(&path).unwrap().reviewed = true;
+    app.rebuild_annotations();
+    assert!(app.should_collapse_file(1));
+    app.guide_next_stop();
+    app.guide_next_stop();
+    assert!(matches!(
+        app.line_annotations.get(app.diff_state.cursor_line),
+        Some(AnnotatedLine::FileHeader { file_idx: 1 })
+    ));
+    assert!(app.should_collapse_file(1), "the file stays collapsed");
+    assert!(app.revealed_reviewed_file.is_none());
+    assert_eq!(app.guide.tour_pos, Some(1), "the bookmark is still set");
+}
+
+/// Several stops behind one collapsed file header share a landing row. Each `>` / `<` press must visibly move, so a
+/// stop that would land on the row the cursor is already on is passed over, and the bookmark goes past it.
+#[test]
+fn tour_steps_past_stops_that_land_on_the_cursor_row() {
+    let (mut app, _) = app_with(vec![two_far_hunks(), file("src/b.rs", "    let y = 1;")]);
+    let c1 = r#"{"id":"C1","title":"T C1","ranges":[{"file":"src/long.rs","side":"new","start":31,"end":31},{"file":"src/long.rs","side":"new","start":100,"end":101}]}"#;
+    let _dir = load_json(
+        &mut app,
+        &guide_json(&[c1.to_string(), chunk("C2", "src/b.rs", "let y = 1;")]),
+    );
+    let path = app.diff_files[0].display_path().clone();
+    app.session.get_file_mut(&path).unwrap().reviewed = true;
+    app.rebuild_annotations();
+    assert!(app.should_collapse_file(0));
+    let on_header = |app: &App| {
+        matches!(
+            app.line_annotations.get(app.diff_state.cursor_line),
+            Some(AnnotatedLine::FileHeader { file_idx: 0 })
+        )
+    };
+    app.guide_next_stop();
+    assert!(on_header(&app), "first stop: the file header");
+    let header_row = app.diff_state.cursor_line;
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)), "next press moves on to C2");
+    assert_eq!(app.guide.tour_pos, Some(2));
+    app.guide_prev_stop();
+    assert!(on_header(&app), "back on the file header, once");
+    assert_eq!(app.guide.tour_pos, Some(1));
+    app.guide_prev_stop();
+    assert_eq!(message(&app), "start of tour");
+    assert_eq!(app.diff_state.cursor_line, header_row, "cursor unchanged");
+    assert_eq!(
+        app.guide.tour_pos,
+        Some(0),
+        "the bookmark went past the skipped stop"
+    );
+    // And at the other end: past the last stop behind the header nothing follows.
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((1, 0)));
+    app.guide_next_stop();
+    assert_eq!(message(&app), "end of tour \u{b7} 0/2 chunks approved");
+}
+
+/// `a` moves to the next chunk like `>`: a collapsed stop there stays collapsed.
+#[test]
+fn approve_moving_to_a_collapsed_stop_keeps_it_collapsed() {
+    let (mut app, _) = app_with(vec![two_far_hunks()]);
+    let _dir = load_json(&mut app, &far_guide(""));
+    fold_far_hunk(&mut app, 1);
+    app.guide_next_stop();
+    assert_eq!(cursor_hunk(&app), Some((0, 0)));
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C1 \u{b7} now at C2");
+    assert_eq!(cursor_hunk(&app), Some((0, 1)), "cursor on C2's @@ row");
+    assert!(app.should_collapse_hunk(0, 1), "C2 stays collapsed");
+    assert!(app.revealed_reviewed_hunk.is_none());
+    assert!(hunk_body_hidden(&app, 0, 1));
+}
+
+/// `Enter` on a chunk in the Overview panel lands on its stop without opening it.
+#[test]
+fn panel_enter_on_a_chunk_keeps_collapsed_hunks() {
+    let (mut app, _) = app_with(vec![two_far_hunks()]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assisted.json");
+    write(&path, &far_guide(""));
+    app.load_guide(path);
+    assert_eq!(app.input_mode, InputMode::Guide, "the panel is open");
+    fold_far_hunk(&mut app, 1);
+    select(&mut app, PanelTarget::Chunk(1));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(cursor_hunk(&app), Some((0, 1)), "cursor on the @@ row");
+    assert!(app.should_collapse_hunk(0, 1), "still collapsed");
+    assert!(app.revealed_reviewed_hunk.is_none());
+    assert!(hunk_body_hidden(&app, 0, 1));
+    assert_eq!(app.guide.tour_pos, Some(1));
+}
+
+/// `f` / `F` and `Enter` on a finding go to a line, so they open the hunk that holds it.
+#[test]
+fn finding_jump_still_opens_a_collapsed_hunk() {
+    let finding = r#","findings":[{"id":"F1","level":"attention","category":"bug","title":"T","failure_scenario":"S","file":"src/long.rs","side":"new","line":101,"source":"judge"}]"#;
+    let cursor_on_101 = |app: &App| {
+        matches!(
+            app.line_annotations.get(app.diff_state.cursor_line),
+            Some(AnnotatedLine::DiffLine {
+                file_idx: 0,
+                new_lineno: Some(101),
+                ..
+            }) | Some(AnnotatedLine::SideBySideLine {
+                file_idx: 0,
+                new_lineno: Some(101),
+                ..
+            })
+        )
+    };
+    // `f`
+    let (mut app, _) = app_with(vec![two_far_hunks()]);
+    let _dir = load_json(&mut app, &far_guide(finding));
+    fold_far_hunk(&mut app, 1);
+    assert!(hunk_body_hidden(&app, 0, 1));
+    press(&mut app, KeyCode::Char('f'));
+    assert!(!app.should_collapse_hunk(0, 1), "f opens the hunk");
+    assert!(cursor_on_101(&app), "and lands on the line");
+    // `Enter` on the finding in the panel
+    let (mut app, _) = app_with(vec![two_far_hunks()]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assisted.json");
+    write(&path, &far_guide(finding));
+    app.load_guide(path);
+    fold_far_hunk(&mut app, 1);
+    app.guide.panel_expanded = vec![PanelSection::Findings];
+    select(&mut app, PanelTarget::Finding(0));
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.should_collapse_hunk(0, 1), "Enter opens the hunk");
+    assert!(cursor_on_101(&app));
+}
+
+/// Help rows: the text never touches its label, however wide the label is (user report 12-02: "Not looked atfiles").
+/// Checked at width 40, the narrowest the panel is tested at, for every `Row` of the help copy.
+#[test]
+fn help_row_text_starts_after_its_label() {
+    use crate::app::guide::{HELP_COPY, HelpLine};
+    let mut app = three_file_app();
+    let _dir = load_value(&mut app, rich_guide());
+    app.guide.panel_expanded = vec![PanelSection::Help];
+    for width in [40, 60, 100] {
+        let rows = row_texts(&app, width);
+        for line in HELP_COPY {
+            let HelpLine::Row(label, text, _) = line else {
+                continue;
+            };
+            if label.is_empty() {
+                continue;
+            }
+            let label = label.replace("<leader>", &app.leader_key.to_string());
+            let first_word = text.split_whitespace().next().unwrap();
+            let found = rows.iter().any(|r| {
+                r.strip_prefix(&format!("  {label}")).is_some_and(|rest| {
+                    rest.starts_with(' ') && rest.trim_start().starts_with(first_word)
+                })
+            });
+            assert!(
+                found,
+                "width {width}: no row for {label:?} with a gap before {first_word:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1062,7 +1275,7 @@ fn unapprove_keeps_the_cursor() {
     let (mut app, _dir) = three_files();
     app.guide_next_stop();
     app.guide_approve_current_chunk(); // lands on C2
-    app.guide_prev_stop(); // back in C1, whose reviewed hunk is revealed
+    app.guide_prev_stop(); // back in C1, whose files are collapsed: the cursor is on b's file header
     assert_eq!(app.guide_current_chunk(), Some(0));
     let (file, pos) = (app.diff_state.current_file_idx, app.guide.tour_pos);
     app.guide_approve_current_chunk();
@@ -3559,7 +3772,15 @@ fn next_stop_without_a_bookmark_goes_to_the_first_stop_when_all_or_none_reviewed
     app.rebuild_annotations();
     app.move_cursor_to_annotation(0);
     app.guide_next_stop();
-    assert_eq!(cursor_hunk(&app), Some((0, 0)), "everything reviewed");
+    // Every file is collapsed now, so the tour lands on the first stop's file header, not on a hunk row.
+    assert!(
+        matches!(
+            app.line_annotations.get(app.diff_state.cursor_line),
+            Some(AnnotatedLine::FileHeader { file_idx: 0 })
+        ),
+        "everything reviewed"
+    );
+    assert_eq!(app.guide.tour_pos, Some(0));
 }
 
 #[test]
