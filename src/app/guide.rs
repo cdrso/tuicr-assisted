@@ -1172,7 +1172,8 @@ impl App {
     }
 
     /// `a`: approve the current chunk, or unapprove it when it is already fully approved (docs/ASSISTED-REVIEW.md).
-    /// Marks hunks by idempotent insert of their review key, never through the `R` toggle. The cursor stays.
+    /// Marks hunks by idempotent insert of their review key, never through the `R` toggle. Approving moves the
+    /// cursor to the next unapproved chunk of the tour; unapproving, or no chunk after it, leaves the cursor.
     pub fn guide_approve_current_chunk(&mut self) {
         let Some(ci) = self.guide_current_chunk() else {
             self.set_warning("not in a chunk");
@@ -1244,7 +1245,15 @@ impl App {
         let after = (ci + 1..total).find(open);
         let before = (0..ci).find(open);
         let msg = match (after, before) {
-            (Some(n), _) => format!("approved {id} \u{b7} > for {}", self.guide_chunk_id(n)),
+            (Some(n), _) => {
+                let next = self.guide_chunk_id(n);
+                // Move on like `Enter` on that chunk in the Overview panel; if it cannot be shown, the cursor
+                // stays and the message points at `>`.
+                match self.guide_land_on_chunk(n) {
+                    Ok(()) => format!("approved {id} \u{b7} now at {next}"),
+                    Err(_) => format!("approved {id} \u{b7} > for {next}"),
+                }
+            }
             (None, Some(b)) => format!(
                 "approved {id} \u{b7} {} still open (<)",
                 self.guide_chunk_id(b)
@@ -1695,6 +1704,19 @@ impl App {
 
     /// Enter on a chunk: its first unreviewed stop, else its first stop, through `guide_land_on` (D27).
     fn guide_panel_go_chunk(&mut self, chunk_pos: usize) {
+        if !self.guide_chunk_has_stops(chunk_pos) {
+            self.set_message("assisted review: no stops in this chunk");
+            return;
+        }
+        self.close_guide_panel();
+        if let Err(msg) = self.guide_land_on_chunk(chunk_pos) {
+            self.set_message(msg);
+        }
+    }
+
+    /// Land on a chunk's first unreviewed stop (else its first) and set the tour bookmark. The one landing path
+    /// for `Enter` on a chunk in the Overview panel and for `a` moving on after an approval.
+    fn guide_land_on_chunk(&mut self, chunk_pos: usize) -> std::result::Result<(), String> {
         let tour = self.guide_tour();
         let Some(stops) = self
             .guide
@@ -1703,22 +1725,19 @@ impl App {
             .and_then(|l| l.anchored.chunks.get(chunk_pos))
             .map(|c| c.stops.clone())
         else {
-            return;
+            return Err("assisted review: no such chunk".to_string());
         };
         if stops.is_empty() {
-            self.set_message("assisted review: no stops in this chunk");
-            return;
+            return Err("assisted review: no stops in this chunk".to_string());
         }
         let si = stops
             .iter()
             .position(|s| !self.guide_stop_reviewed(s))
             .unwrap_or(0);
         let tour_idx = tour.iter().position(|&(c, s)| c == chunk_pos && s == si);
-        self.close_guide_panel();
-        match self.guide_land_on(&stops[si]) {
-            Ok(()) => self.guide.tour_pos = tour_idx,
-            Err(msg) => self.set_message(msg),
-        }
+        self.guide_land_on(&stops[si])?;
+        self.guide.tour_pos = tour_idx;
+        Ok(())
     }
 
     /// Enter on a finding: reach its hunk, then the row whose line number matches on the finding's side.

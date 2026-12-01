@@ -545,10 +545,10 @@ fn two_far_hunks() -> DiffFile {
     }
 }
 
-/// Approving a chunk whose file stays open (another chunk still has hunks there) keeps the cursor on the
-/// approved stop's hunk header, so a second `a` unapproves (docs/ASSISTED-REVIEW.md: the cursor stays put).
+/// Approving a chunk whose file stays open (another chunk still has hunks there) lands on the next chunk's hunk
+/// header in the same file (T16); going back to the approved hunk, a second `a` unapproves.
 #[test]
-fn approve_keeps_the_cursor_on_its_stop_when_the_file_stays_open() {
+fn approve_lands_on_the_next_hunk_when_the_file_stays_open() {
     let (mut app, _) = app_with(vec![two_far_hunks()]);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("assisted.json");
@@ -565,9 +565,11 @@ fn approve_keeps_the_cursor_on_its_stop_when_the_file_stays_open() {
     app.guide_approve_current_chunk();
     assert_eq!(
         cursor_hunk(&app),
-        Some((0, 0)),
-        "cursor stays on the approved stop"
+        Some((0, 1)),
+        "cursor moves to the next chunk's hunk"
     );
+    app.guide_prev_stop();
+    assert_eq!(app.guide_current_chunk(), Some(0));
     app.guide_approve_current_chunk();
     assert_eq!(message(&app), "unapproved C1");
 }
@@ -894,7 +896,9 @@ fn approve_again_unapproves() {
     let (mut app, _dir) = three_files();
     app.guide_next_stop();
     app.guide_approve_current_chunk();
-    // Reviewed hunks collapse; the cursor is still on the stop's file.
+    // The cursor moved on to C2; `<` goes back to C1's reviewed (collapsed) hunk.
+    app.guide_prev_stop();
+    assert_eq!(app.guide_current_chunk(), Some(0));
     app.guide_approve_current_chunk();
     assert_eq!(message(&app), "unapproved C1");
     assert_eq!(reviewed_keys(&app, 0), 0);
@@ -924,15 +928,14 @@ fn approve_partly_reviewed_chunk_approves_the_rest() {
 }
 
 #[test]
-fn approve_keeps_cursor_and_names_next_chunk() {
+fn approve_names_the_chunk_it_moves_to() {
     let (mut app, _dir) = three_files();
     app.guide_next_stop();
-    let before = cursor_hunk(&app);
+    assert!(cursor_hunk(&app).is_some());
     app.guide_approve_current_chunk();
-    assert_eq!(message(&app), "approved C1 · > for C2");
-    assert_eq!(app.guide.tour_pos, Some(0));
-    assert_eq!(app.diff_state.current_file_idx, 0);
-    assert!(before.is_some());
+    assert_eq!(message(&app), "approved C1 · now at C2");
+    assert_eq!(app.guide.tour_pos, Some(2));
+    assert_eq!(app.diff_state.current_file_idx, 2);
 }
 
 #[test]
@@ -949,6 +952,107 @@ fn approve_names_earlier_open_chunk_then_tour_complete() {
     app.guide_approve_current_chunk();
     assert_eq!(app.guide_current_chunk(), Some(0));
     assert_eq!(message(&app), "approved C1 · tour complete");
+}
+
+/// Three files, one chunk each (C1 a, C2 b, C3 c).
+fn three_chunks() -> (App, tempfile::TempDir) {
+    let (mut app, _) = app_with(vec![
+        file("src/a.rs", "    let x = 1;"),
+        file("src/b.rs", "    let y = 1;"),
+        file("src/c.rs", "    let z = 1;"),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assisted.json");
+    write(
+        &path,
+        &guide_json(&[
+            chunk("C1", "src/a.rs", "let x = 1;"),
+            chunk("C2", "src/b.rs", "let y = 1;"),
+            chunk("C3", "src/c.rs", "let z = 1;"),
+        ]),
+    );
+    app.load_guide(path);
+    close_panel(&mut app);
+    (app, dir)
+}
+
+/// T16: `a` lands on the next unapproved chunk like `Enter` on it in the Overview panel: its first unreviewed
+/// stop, with the tour bookmark set.
+#[test]
+fn approve_moves_to_the_next_unapproved_chunk() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    assert_eq!(app.guide_current_chunk(), Some(0));
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C1 \u{b7} now at C2");
+    assert_eq!(app.guide_current_chunk(), Some(1));
+    assert_eq!(app.diff_state.current_file_idx, 2);
+    assert_eq!(cursor_hunk(&app), Some((2, 0)));
+    assert_eq!(app.guide.tour_pos, Some(2), "C2's stop is the third stop");
+}
+
+#[test]
+fn approve_skips_chunks_already_approved() {
+    let (mut app, _dir) = three_chunks();
+    app.guide_next_stop();
+    app.guide_next_stop(); // C2
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C2 \u{b7} now at C3");
+    app.guide_prev_stop();
+    app.guide_prev_stop();
+    assert_eq!(app.guide_current_chunk(), Some(0));
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C1 \u{b7} now at C3");
+    assert_eq!(app.guide_current_chunk(), Some(2));
+    assert_eq!(app.diff_state.current_file_idx, 2);
+}
+
+#[test]
+fn approve_of_the_last_open_chunk_keeps_the_cursor() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    app.guide_next_stop();
+    app.guide_next_stop(); // C2, the last chunk of the tour
+    let (chunk, file, pos) = (
+        app.guide_current_chunk(),
+        app.diff_state.current_file_idx,
+        app.guide.tour_pos,
+    );
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C2 \u{b7} C1 still open (<)");
+    // Collapsing reviewed hunks shifts line numbers; the cursor stays on its chunk and file.
+    assert_eq!(app.guide_current_chunk(), chunk);
+    assert_eq!(app.diff_state.current_file_idx, file);
+    assert_eq!(app.guide.tour_pos, pos);
+    app.guide_prev_stop();
+    app.guide_prev_stop();
+    let (chunk, file, pos) = (
+        app.guide_current_chunk(),
+        app.diff_state.current_file_idx,
+        app.guide.tour_pos,
+    );
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "approved C1 \u{b7} tour complete");
+    // Collapsing reviewed hunks shifts line numbers; the cursor stays on its chunk and file.
+    assert_eq!(app.guide_current_chunk(), chunk);
+    assert_eq!(app.diff_state.current_file_idx, file);
+    assert_eq!(app.guide.tour_pos, pos);
+}
+
+#[test]
+fn unapprove_keeps_the_cursor() {
+    let (mut app, _dir) = three_files();
+    app.guide_next_stop();
+    app.guide_approve_current_chunk(); // lands on C2
+    app.guide_prev_stop(); // back in C1, whose reviewed hunk is revealed
+    assert_eq!(app.guide_current_chunk(), Some(0));
+    let (file, pos) = (app.diff_state.current_file_idx, app.guide.tour_pos);
+    app.guide_approve_current_chunk();
+    assert_eq!(message(&app), "unapproved C1");
+    // Line numbers shift as the hunk re-collapses; the cursor stays on its chunk and file.
+    assert_eq!(app.guide_current_chunk(), Some(0));
+    assert_eq!(app.diff_state.current_file_idx, file);
+    assert_eq!(app.guide.tour_pos, pos);
 }
 
 /// One file with two hunks (lines 2 and 22), one chunk each.
@@ -1068,10 +1172,10 @@ fn status_counts_approved_chunks() {
         app.guide_status_text().as_deref(),
         Some("assisted C1 1/2 · ? · 0/2 approved")
     );
-    app.guide_approve_current_chunk();
+    app.guide_approve_current_chunk(); // moves on to C2
     assert_eq!(
         app.guide_status_text().as_deref(),
-        Some("assisted C1 1/2 · ? · 1/2 approved")
+        Some("assisted C2 1/1 · ? · 1/2 approved")
     );
 }
 

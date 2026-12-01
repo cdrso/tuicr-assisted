@@ -26,7 +26,7 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `f` / `F` | Next / previous assisted-review finding in the diff (`last finding` / `first finding` at the ends); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `p` | Copy the assisted-review finding at the cursor (on its rows or its line) into a pre-filled comment of your own; `no finding here` elsewhere; same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `?` in the Overview panel | Expand / collapse the "How does this work?" section, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
-| `a` | Approve the current chunk (marks all its hunks reviewed; again to unapprove); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
+| `a` | Approve the current chunk (marks all its hunks reviewed and moves to the next unapproved chunk; again to unapprove); same binding rule as `<` / `>`, see [ASSISTED-REVIEW.md](ASSISTED-REVIEW.md) |
 | `m` / `M` | Jump to next / previous comment |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |

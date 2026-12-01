@@ -232,10 +232,12 @@ Each AI review finding that is anchored to a diff line shows as read-only rows d
 `a` acts on the current chunk (the chunk of the stop under the cursor, using the same bookmark rule for a hunk shared
 by several chunks). If any of its anchored hunks is unreviewed, all of them are marked reviewed; otherwise all are
 unmarked. These are the same per-hunk reviewed marks `R` sets, saved with the session. When this leaves every hunk of a
-file reviewed, the file itself is marked reviewed too (`Files · n/m`), and unapproving clears it. The cursor does not
-move, so pressing `a` twice never approves a chunk you have not seen. The message names the next step:
-`approved C1 · > for C2`, `approved C3 · C1 still open (<)`, `approved C3 · tour complete` or `unapproved C1`. Off a stop it
-shows `not in a chunk`.
+file reviewed, the file itself is marked reviewed too (`Files · n/m`), and unapproving clears it. When the approved chunk is followed by
+an unapproved chunk with stops, the cursor moves to it, exactly as `Enter` on that chunk in the Overview panel does: its
+first unreviewed stop, with the tour bookmark set. The tour does not wrap, so with no unapproved chunk after it the
+cursor stays. Unapproving never moves the cursor. The message names the result: `approved C1 · now at C2`,
+`approved C3 · C1 still open (<)`, `approved C3 · tour complete` or `unapproved C1`. Off a stop it shows
+`not in a chunk`.
 
 ## Format, version 1
 

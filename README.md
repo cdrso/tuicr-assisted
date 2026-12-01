@@ -152,7 +152,8 @@ tuicr -w --assisted assisted.json     # any target works: -r main..HEAD, pr 125,
    risk and progress, the findings, and the claims made by the agent that wrote the change.
 2. Press `Enter` on a chunk to start there, or `>` to start at the first one. Each stop has a header above its hunk
    with the chunk title, the risk, who rated it, and the reasoning.
-3. Read the code and comment with `c` as usual. Press `a` to approve the chunk, which marks its hunks reviewed.
+3. Read the code and comment with `c` as usual. Press `a` to approve the chunk, which marks its hunks reviewed and
+   moves to the next unapproved chunk.
 4. `>` and `<` move between stops. Hunks that no chunk covers form the last stop, so every change is still shown.
 5. `<leader>o` reopens the panel. `:wq` saves; the exported review contains only your own comments.
 
