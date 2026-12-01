@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # In a guided review, an approved hunk collapses under its `┄ ✓ C1 …` chunk row. `Enter` on that chunk row opens the
-# hunk (body and expand rows back, still approved), as `Enter` on its `✓ @@` row does; the chunk row is the first row
+# hunk (body and its `↓` row back, still approved), as `Enter` on its `✓ @@` row does; the chunk row is the first row
 # of the stop, so it is where readers press it. Found by the user on a real review.
 import json
 
@@ -29,8 +29,8 @@ def main(s: Scenario) -> None:
     tui.wait_for("model opinions").keys("Escape").wait_gone("model opinions")
     tui.keys(">").wait_for("guide C1 1/1")
     tui.keys("a").wait_for("approved C1").wait_gone("row ten CHANGED")
-    tui.wait_for(r"▶ +✓ @@ -7,7 \+7,7 @@").reject(r"expand \(")  # collapsed, no expand rows around it
+    tui.wait_for(r"▶ +✓ @@ -7,7 \+7,7 @@").reject(r"↓ expand")  # its own `↓` row is gone
     tui.keys("k").wait_for(r"▶ +┄ ✓ C1 · Ten")  # the cursor on the chunk row
-    tui.keys("Enter").wait_for("row ten CHANGED").expect(r"expand \(").expect("Hunk expanded")
+    tui.keys("Enter").wait_for("row ten CHANGED").expect(r"↓ expand").expect("Hunk expanded")
     tui.expect(r"✓ @@ -7,7 \+7,7 @@").expect("1/2 approved")  # still approved
     tui.quit()

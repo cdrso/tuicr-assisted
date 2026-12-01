@@ -670,11 +670,25 @@ impl App {
         self.revealed_reviewed_hunk = self.hunk_review_target(file_idx, hunk_idx);
     }
 
-    pub fn should_render_gap_before_hunk(&self, file_idx: usize, hunk_idx: usize) -> bool {
-        // Reviewed hunks collapse as a complete review unit: their body and
-        // adjoining hidden-context controls disappear with the header.
-        !self.should_collapse_hunk(file_idx, hunk_idx)
-            && (hunk_idx == 0 || !self.should_collapse_hunk(file_idx, hunk_idx - 1))
+    /// How the gap before hunk `hunk_idx` is drawn, or `None` when it is not.
+    ///
+    /// A collapsed hunk hides only its own side of the gap: the `↓` expander
+    /// below the hunk above and the `↑` expander above the hunk below. The
+    /// open neighbour keeps its side, so reviewing a hunk never takes away the
+    /// controls of the hunk being read. The gap before the first hunk has no
+    /// hunk above it.
+    pub fn gap_shape_before_hunk(&self, file_idx: usize, hunk_idx: usize) -> Option<GapShape> {
+        let below_open = !self.should_collapse_hunk(file_idx, hunk_idx);
+        if hunk_idx == 0 {
+            return below_open.then_some(GapShape::TopOfFile);
+        }
+        let above_open = !self.should_collapse_hunk(file_idx, hunk_idx - 1);
+        match (above_open, below_open) {
+            (true, true) => Some(GapShape::Between),
+            (false, true) => Some(GapShape::TopOfFile),
+            (true, false) => Some(GapShape::EndOfFile),
+            (false, false) => None,
+        }
     }
 
     pub fn toggle_hunk_reviewed(&mut self) {

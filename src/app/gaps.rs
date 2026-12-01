@@ -145,6 +145,14 @@ impl App {
             .find_hunk_header_annotation_idx(gap_id)
             .is_some_and(|h| self.diff_state.cursor_line >= h);
 
+        // Next to a collapsed hunk only the open hunk's expander is on
+        // screen, so reach the target from that side.
+        let cursor_below_gap = match self.gap_shape_before_hunk(gap_id.file_idx, gap_id.hunk_idx) {
+            Some(GapShape::TopOfFile) if gap_id.hunk_idx > 0 => true,
+            Some(GapShape::EndOfFile) => false,
+            _ => cursor_below_gap,
+        };
+
         if cursor_below_gap {
             let bot_len = self.expanded_bottom.get(gap_id).map_or(0, |v| v.len()) as i64;
             let inner_end = gap_end_new as i64 - bot_len;
@@ -220,8 +228,8 @@ impl App {
     }
 
     /// True when the gap's controls are not on screen: its file is collapsed
-    /// as reviewed, or a reviewed hunk beside it is. Jumping must not reveal
-    /// context there.
+    /// as reviewed, or reviewed hunks on both sides of it are. Jumping must
+    /// not reveal context there.
     pub(in crate::app) fn gap_is_hidden(&self, gap_id: &GapId) -> bool {
         if self.should_collapse_file(gap_id.file_idx) {
             return true;
@@ -234,7 +242,8 @@ impl App {
             return gap_id.hunk_idx > 0
                 && self.should_collapse_hunk(gap_id.file_idx, gap_id.hunk_idx - 1);
         }
-        !self.should_render_gap_before_hunk(gap_id.file_idx, gap_id.hunk_idx)
+        self.gap_shape_before_hunk(gap_id.file_idx, gap_id.hunk_idx)
+            .is_none()
     }
 
     /// Expand a gap in the given direction.

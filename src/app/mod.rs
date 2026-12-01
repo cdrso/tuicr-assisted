@@ -110,22 +110,43 @@ fn char_slice(s: &str, lo_char: usize, hi_char: Option<usize>) -> &str {
     &s[lo_byte..hi_byte]
 }
 
-fn gap_annotation_line_count(
-    is_top_of_file: bool,
-    is_end_of_file: bool,
-    remaining: usize,
-) -> usize {
+/// Which expander rows a visible gap shows. The annotation builder, both
+/// renderers and the height calculation all take it from
+/// [`App::gap_shape_before_hunk`] (or `EndOfFile` for the gap after the last
+/// hunk), so their row counts cannot drift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapShape {
+    /// Only an `↑` expander (plus a hidden-lines row when more than one batch
+    /// remains): the gap has no open hunk above it.
+    TopOfFile,
+    /// `↓` and `↑` expanders (a single `↕` when under one batch remains).
+    Between,
+    /// Only a `↓` expander (plus a hidden-lines row when more than one batch
+    /// remains): the gap has no open hunk below it.
+    EndOfFile,
+}
+
+fn gap_annotation_line_count(shape: GapShape, remaining: usize) -> usize {
     if remaining == 0 {
-        0
-    } else if is_top_of_file {
-        // ↑ expander, plus a HiddenLines line when remaining > batch
-        if remaining > GAP_EXPAND_BATCH { 2 } else { 1 }
-    } else if is_end_of_file {
-        // ↓ expander, plus a HiddenLines line when remaining > batch
-        if remaining > GAP_EXPAND_BATCH { 2 } else { 1 }
-    } else {
-        // Between hunks: ↓ + HiddenLines + ↑ when >= batch, else single ↕
-        if remaining >= GAP_EXPAND_BATCH { 3 } else { 1 }
+        return 0;
+    }
+    match shape {
+        // One expander, plus a HiddenLines line when remaining > batch
+        GapShape::TopOfFile | GapShape::EndOfFile => {
+            if remaining > GAP_EXPAND_BATCH {
+                2
+            } else {
+                1
+            }
+        }
+        // ↓ + HiddenLines + ↑ when >= batch, else single ↕
+        GapShape::Between => {
+            if remaining >= GAP_EXPAND_BATCH {
+                3
+            } else {
+                1
+            }
+        }
     }
 }
 

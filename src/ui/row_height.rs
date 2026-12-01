@@ -1838,6 +1838,81 @@ mod tests {
     }
 
     #[test]
+    fn should_agree_on_gap_rows_next_to_a_collapsed_hunk() {
+        // A reviewed hunk takes only its own side of the gap: the open
+        // neighbour keeps its expander. Annotation rows, rendered rows (both
+        // renderers) and the height calculation must agree for every
+        // open/collapsed pairing, with a large and a sub-batch gap.
+        for second_start in [100u32, 40] {
+            for (rev0, rev1) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut app = make_app();
+                let idx = code_idx(&app);
+                app.diff_files[idx].hunks[1].new_start = second_start;
+                app.file_line_count_cache.insert(idx, 10101);
+                let path = app.diff_files[idx].display_path().clone();
+                for (hunk_idx, reviewed) in [(0, rev0), (1, rev1)] {
+                    if reviewed {
+                        let key = app.diff_files[idx].hunk_review_key(hunk_idx).unwrap();
+                        app.session
+                            .get_file_mut(&path)
+                            .unwrap()
+                            .reviewed_hunks
+                            .insert(key);
+                    }
+                }
+                app.rebuild_annotations();
+                let stub_rows = |app: &App| {
+                    app.line_annotations
+                        .iter()
+                        .filter(|a| {
+                            matches!(
+                                a,
+                                AnnotatedLine::Expander { .. } | AnnotatedLine::HiddenLines { .. }
+                            )
+                        })
+                        .count()
+                };
+                let annotated = stub_rows(&app);
+                assert_eq!(
+                    app.total_lines(),
+                    app.line_annotations.len(),
+                    "height {second_start} {rev0} {rev1}"
+                );
+                for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+                    let drawn = shared_builder_rows(&mut app, mode)
+                        .iter()
+                        .filter(|(kind, _)| matches!(*kind, "Expander" | "HiddenLines"))
+                        .count();
+                    assert_eq!(
+                        drawn, annotated,
+                        "{mode:?} start {second_start} reviewed {rev0} {rev1}"
+                    );
+                }
+                // The gap before hunk 1 holds the shape's rows.
+                let gap_before_second: Vec<_> = app
+                    .line_annotations
+                    .iter()
+                    .filter_map(|a| match a {
+                        AnnotatedLine::Expander { gap_id, direction } if gap_id.hunk_idx == 1 => {
+                            Some(*direction)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let small = second_start == 40;
+                let expected: Vec<ExpandDirection> = match (rev0, rev1, small) {
+                    (false, false, false) => vec![ExpandDirection::Down, ExpandDirection::Up],
+                    (false, false, true) => vec![ExpandDirection::Both],
+                    (true, false, _) => vec![ExpandDirection::Up],
+                    (false, true, _) => vec![ExpandDirection::Down],
+                    (true, true, _) => vec![],
+                };
+                assert_eq!(gap_before_second, expected, "{second_start} {rev0} {rev1}");
+            }
+        }
+    }
+
+    #[test]
     fn should_draw_identical_shared_rows_for_reviewed_file_in_both_renderers() {
         // Collapsed continuous view, then single-file view with the banner.
         let mut app = make_app();
@@ -2273,7 +2348,7 @@ mod tests {
     }
 
     #[test]
-    fn should_collapse_reviewed_hunk_and_drop_gap_next_to_it() {
+    fn should_collapse_reviewed_hunk_and_keep_only_the_open_side_of_its_gap() {
         let mut app = section_app();
         app.expanded_top.clear();
         app.expanded_bottom.clear();
@@ -2283,14 +2358,23 @@ mod tests {
         // not reviewed: gap + header, body kept
         let (rows, collapsed) = gap_rows(&app, &file, idx, 1);
         assert!(rows > 1 && !collapsed);
-        // review hunk 0: hunk 1's gap is dropped, header only, hunk 0 collapsed
+        // review hunk 0: hunk 1 keeps its `↑` side of the gap (hidden-lines row
+        // plus one expander), hunk 0 collapsed
         let key = file.hunk_review_key(0).unwrap();
         app.session
             .get_file_mut(&path)
             .unwrap()
             .reviewed_hunks
             .insert(key);
-        assert_eq!(gap_rows(&app, &file, idx, 1), (1, false));
+        assert_eq!(gap_rows(&app, &file, idx, 1), (3, false));
         assert!(gap_rows(&app, &file, idx, 0).1, "reviewed hunk collapses");
+        // review hunk 1 as well: the gap between two collapsed hunks is dropped
+        let key = file.hunk_review_key(1).unwrap();
+        app.session
+            .get_file_mut(&path)
+            .unwrap()
+            .reviewed_hunks
+            .insert(key);
+        assert_eq!(gap_rows(&app, &file, idx, 1), (1, true));
     }
 }

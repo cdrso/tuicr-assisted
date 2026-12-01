@@ -281,11 +281,12 @@ impl App {
 
                     let gap_id = GapId { file_idx, hunk_idx };
 
-                    if gap > 0 && self.should_render_gap_before_hunk(file_idx, hunk_idx) {
+                    if gap > 0
+                        && let Some(shape) = self.gap_shape_before_hunk(file_idx, hunk_idx)
+                    {
                         let top_len = self.expanded_top.get(&gap_id).map_or(0, |v| v.len());
                         let bot_len = self.expanded_bottom.get(&gap_id).map_or(0, |v| v.len());
                         let remaining = (gap as usize).saturating_sub(top_len + bot_len);
-                        let is_top_of_file = hunk_idx == 0;
 
                         // Sequential line_idx counter across top + bottom
                         let mut ctx_idx = 0;
@@ -301,8 +302,8 @@ impl App {
 
                         // --- Expanders / hidden lines ---
                         if remaining > 0 {
-                            if is_top_of_file {
-                                // Top-of-file: HiddenLines (if > batch) + ↑
+                            if shape == GapShape::TopOfFile {
+                                // No open hunk above: HiddenLines (if > batch) + ↑
                                 if remaining > GAP_EXPAND_BATCH {
                                     self.line_annotations.push(AnnotatedLine::HiddenLines {
                                         gap_id: gap_id.clone(),
@@ -313,6 +314,18 @@ impl App {
                                     gap_id: gap_id.clone(),
                                     direction: ExpandDirection::Up,
                                 });
+                            } else if shape == GapShape::EndOfFile {
+                                // No open hunk below: ↓ + HiddenLines (if > batch)
+                                self.line_annotations.push(AnnotatedLine::Expander {
+                                    gap_id: gap_id.clone(),
+                                    direction: ExpandDirection::Down,
+                                });
+                                if remaining > GAP_EXPAND_BATCH {
+                                    self.line_annotations.push(AnnotatedLine::HiddenLines {
+                                        gap_id: gap_id.clone(),
+                                        count: remaining,
+                                    });
+                                }
                             } else if remaining >= GAP_EXPAND_BATCH {
                                 // Between-hunk, large: ↓ + HiddenLines + ↑
                                 self.line_annotations.push(AnnotatedLine::Expander {

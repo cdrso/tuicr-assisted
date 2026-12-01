@@ -6,7 +6,8 @@ use ratatui::{
 };
 
 use crate::app::{
-    AnnotatedLine, App, DiffViewMode, ExpandDirection, GAP_EXPAND_BATCH, GapId, VisualSelection,
+    AnnotatedLine, App, DiffViewMode, ExpandDirection, GAP_EXPAND_BATCH, GapId, GapShape,
+    VisualSelection,
 };
 use crate::model::{
     Comment, DiffFile, DiffHunk, DiffLine, FileStatus, LineOrigin, LineSide, StageState,
@@ -1744,7 +1745,7 @@ fn append_gap_runs<'a>(
     visible: (usize, usize),
     gap_id: GapId,
     gap: usize,
-    stubs: GapStubs,
+    shape: GapShape,
     render: &mut impl FnMut(&mut Vec<Line<'a>>, &mut usize, &DiffLine),
 ) {
     let top_lines = app.expanded_top.get(&gap_id);
@@ -1762,14 +1763,14 @@ fn append_gap_runs<'a>(
         let expander = |lines: &mut Vec<Line<'a>>, line_idx: &mut usize, dir| {
             render_expander_line(lines, line_idx, current_line_idx, dir, remaining, theme);
         };
-        match stubs {
-            GapStubs::TopOfFile => {
+        match shape {
+            GapShape::TopOfFile => {
                 if remaining > GAP_EXPAND_BATCH {
                     render_hidden_lines(lines, line_idx, current_line_idx, remaining, theme);
                 }
                 expander(lines, line_idx, ExpandDirection::Up);
             }
-            GapStubs::Between => {
+            GapShape::Between => {
                 if remaining >= GAP_EXPAND_BATCH {
                     expander(lines, line_idx, ExpandDirection::Down);
                     render_hidden_lines(lines, line_idx, current_line_idx, remaining, theme);
@@ -1778,7 +1779,7 @@ fn append_gap_runs<'a>(
                     expander(lines, line_idx, ExpandDirection::Both);
                 }
             }
-            GapStubs::EndOfFile => {
+            GapShape::EndOfFile => {
                 expander(lines, line_idx, ExpandDirection::Down);
                 if remaining > GAP_EXPAND_BATCH {
                     render_hidden_lines(lines, line_idx, current_line_idx, remaining, theme);
@@ -1790,13 +1791,6 @@ fn append_gap_runs<'a>(
     if let Some(bot) = bot_lines {
         render_culled_run(lines, line_idx, bot, visible, &mut *render);
     }
-}
-
-#[derive(Clone, Copy)]
-enum GapStubs {
-    TopOfFile,
-    Between,
-    EndOfFile,
 }
 
 /// Build the gap before `hunk` (if any is shown) and the hunk header row,
@@ -1821,12 +1815,9 @@ pub(super) fn append_gap_and_hunk_header<'a>(
         hunk.new_start,
     );
 
-    if gap > 0 && app.should_render_gap_before_hunk(file_idx, hunk_idx) {
-        let stubs = if hunk_idx == 0 {
-            GapStubs::TopOfFile
-        } else {
-            GapStubs::Between
-        };
+    if gap > 0
+        && let Some(shape) = app.gap_shape_before_hunk(file_idx, hunk_idx)
+    {
         append_gap_runs(
             app,
             lines,
@@ -1835,7 +1826,7 @@ pub(super) fn append_gap_and_hunk_header<'a>(
             visible,
             GapId { file_idx, hunk_idx },
             gap as usize,
-            stubs,
+            shape,
             &mut render,
         );
     }
@@ -1903,7 +1894,7 @@ pub(super) fn append_eof_gap<'a>(
                 hunk_idx: file.hunks.len(),
             },
             (total - eof_start + 1) as usize,
-            GapStubs::EndOfFile,
+            GapShape::EndOfFile,
             &mut render,
         );
     }

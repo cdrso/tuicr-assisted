@@ -1250,12 +1250,14 @@ impl App {
 
                 let gap_id = GapId { file_idx, hunk_idx };
 
-                if gap > 0 && self.should_render_gap_before_hunk(file_idx, hunk_idx) {
+                if gap > 0
+                    && let Some(shape) = self.gap_shape_before_hunk(file_idx, hunk_idx)
+                {
                     let top_len = self.expanded_top.get(&gap_id).map_or(0, |v| v.len());
                     let bot_len = self.expanded_bottom.get(&gap_id).map_or(0, |v| v.len());
                     let remaining = (gap as usize).saturating_sub(top_len + bot_len);
                     content_lines += top_len + bot_len;
-                    content_lines += gap_annotation_line_count(hunk_idx == 0, false, remaining);
+                    content_lines += gap_annotation_line_count(shape, remaining);
                 }
 
                 // Hunk header + diff lines
@@ -1513,7 +1515,7 @@ impl App {
                     let bot_len = self.expanded_bottom.get(&eof_gap_id).map_or(0, |v| v.len());
                     let remaining = gap.saturating_sub(top_len + bot_len);
                     content_lines += top_len + bot_len;
-                    content_lines += gap_annotation_line_count(false, true, remaining);
+                    content_lines += gap_annotation_line_count(GapShape::EndOfFile, remaining);
                 }
             }
         }

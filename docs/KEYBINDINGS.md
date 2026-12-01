@@ -211,9 +211,11 @@ the file's diff drops that override, so new or freshly reviewed changes fall bac
 the default. A collapsed header shows how many comments its hidden body holds
 (`· 2 comments`); `c`/`C` on the header, a summary jump, or `--line` opens the file.
 
-A hunk marked reviewed with `R` collapses to its `✓ @@ … @@` row, and the expand rows
-on both sides of it go with it. `Enter` on that row opens the hunk, with its body and the
-expand rows (and any context expanded earlier), and `Enter` again closes it. The `✓` and
+A hunk marked reviewed with `R` collapses to its `✓ @@ … @@` row, and the expand row on
+its own side of each adjoining context gap goes with it; an open hunk next to it keeps
+the expand row on its side, and a gap between two reviewed hunks is hidden.
+`Enter` on that row opens the hunk, with its body and its expand rows (and any context
+expanded earlier), and `Enter` again closes it. The `✓` and
 the progress counts do not change. Pressing `R` on the hunk, `:clear`, or a change to the
 hunk drops the open state; it is not saved with the session.
 `:set nogenerated` shows every generated file; see

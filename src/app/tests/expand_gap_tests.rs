@@ -583,7 +583,8 @@ fn should_fold_reviewed_hunk_body() {
     app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
     app.toggle_hunk_reviewed();
 
-    assert_eq!(app.total_lines(), before - 4);
+    // The three body lines go; the gap keeps one expander row (`↕` becomes `↑`).
+    assert_eq!(app.total_lines(), before - 3);
     assert!(!app.line_annotations.iter().any(|line| {
         matches!(
             line,
@@ -594,7 +595,8 @@ fn should_fold_reviewed_hunk_body() {
             }
         )
     }));
-    assert!(!app.line_annotations.iter().any(|line| {
+    // The open hunk below keeps its own `↑` side of the gap.
+    assert!(app.line_annotations.iter().any(|line| {
         matches!(
             line,
             AnnotatedLine::Expander {
@@ -602,13 +604,7 @@ fn should_fold_reviewed_hunk_body() {
                     file_idx: 0,
                     hunk_idx: 1
                 },
-                ..
-            } | AnnotatedLine::HiddenLines {
-                gap_id: GapId {
-                    file_idx: 0,
-                    hunk_idx: 1
-                },
-                ..
+                direction: ExpandDirection::Up,
             }
         )
     }));
@@ -647,39 +643,20 @@ fn hunk_body_shown(app: &App, hunk_idx: usize) -> bool {
     })
 }
 
-fn gap_before_second_hunk_shown(app: &App) -> bool {
-    app.line_annotations.iter().any(|line| {
-        matches!(
-            line,
-            AnnotatedLine::Expander {
-                gap_id: GapId {
-                    file_idx: 0,
-                    hunk_idx: 1
-                },
-                ..
-            } | AnnotatedLine::HiddenLines {
-                gap_id: GapId {
-                    file_idx: 0,
-                    hunk_idx: 1
-                },
-                ..
-            }
-        )
-    })
-}
-
 #[test]
 fn enter_on_reviewed_hunk_header_shows_body_and_gaps_without_unreviewing() {
     let mut app = app_with_first_hunk_reviewed();
     let path = app.diff_files[0].display_path().clone();
     let key = app.diff_files[0].hunk_review_key(0).unwrap();
     assert!(!hunk_body_shown(&app, 0));
-    assert!(!gap_before_second_hunk_shown(&app));
+    // Collapsed: the open hunk below keeps only its own `↑`.
+    assert_eq!(gap_before_second_hunk(&app).0, vec![ExpandDirection::Up]);
 
     press_enter(&mut app);
 
     assert!(hunk_body_shown(&app, 0));
-    assert!(gap_before_second_hunk_shown(&app));
+    // Open: both sides again (a single `↕` for this small gap).
+    assert_eq!(gap_before_second_hunk(&app).0, vec![ExpandDirection::Both]);
     assert!(app.session.is_hunk_reviewed(&path, &key));
     assert!(app.is_hunk_reviewed(0, 0));
     assert_eq!(
@@ -705,7 +682,7 @@ fn enter_again_collapses_it() {
     press_enter(&mut app);
 
     assert!(!hunk_body_shown(&app, 0));
-    assert!(!gap_before_second_hunk_shown(&app));
+    assert_eq!(gap_before_second_hunk(&app).0, vec![ExpandDirection::Up]);
     assert!(app.is_hunk_reviewed(0, 0));
     assert_eq!(app.message.as_ref().unwrap().content, "Hunk collapsed");
 }
@@ -2202,19 +2179,38 @@ fn goto_line_skips_gap_in_collapsed_reviewed_file() {
 }
 
 #[test]
-fn goto_line_skips_gap_before_a_reviewed_hunk() {
+fn goto_line_expands_gap_before_a_reviewed_hunk_from_the_open_side() {
     let mut app = collapsed_hunk_app(1);
     mark_hunk_reviewed(&mut app, 1);
-    app.go_to_source_line(20, LineSide::New); // gap 1: before reviewed hunk 1
-    assert_eq!(expanded_len(&app, 1), 0);
+    app.go_to_source_line(20, LineSide::New); // gap 1: below open hunk 0, above reviewed hunk 1
+    let gap = GapId {
+        file_idx: 0,
+        hunk_idx: 1,
+    };
+    assert!(app.expanded_top.get(&gap).is_some_and(|v| !v.is_empty()));
+    assert!(!app.expanded_bottom.contains_key(&gap));
 }
 
 #[test]
-fn goto_line_skips_gap_after_a_reviewed_hunk() {
+fn goto_line_expands_gap_after_a_reviewed_hunk_from_the_open_side() {
     let mut app = collapsed_hunk_app(1);
     mark_hunk_reviewed(&mut app, 1);
-    app.go_to_source_line(70, LineSide::New); // gap 2: after reviewed hunk 1
-    assert_eq!(expanded_len(&app, 2), 0);
+    app.go_to_source_line(70, LineSide::New); // gap 2: below reviewed hunk 1, above open hunk 2
+    let gap = GapId {
+        file_idx: 0,
+        hunk_idx: 2,
+    };
+    assert!(app.expanded_bottom.get(&gap).is_some_and(|v| !v.is_empty()));
+    assert!(!app.expanded_top.contains_key(&gap));
+}
+
+#[test]
+fn goto_line_skips_gap_between_two_reviewed_hunks() {
+    let mut app = collapsed_hunk_app(1);
+    mark_hunk_reviewed(&mut app, 0);
+    mark_hunk_reviewed(&mut app, 1);
+    app.go_to_source_line(20, LineSide::New); // gap 1: both neighbours reviewed
+    assert_eq!(expanded_len(&app, 1), 0);
 }
 
 #[test]
@@ -2263,4 +2259,125 @@ fn expand_gap_count_beyond_u32_expands_whole_gap_without_panicking() {
     )
     .unwrap();
     assert_eq!(app.expanded_top[&gap].len(), 44);
+}
+
+// A reviewed hunk collapses only its own side of a gap: the open neighbour
+// keeps the expander that reveals the lines around it.
+
+fn app_with_hunk_reviewed(hunks: Vec<DiffHunk>, reviewed: &[usize]) -> App {
+    let file = make_file_with_hunks("test.rs", hunks);
+    let mut app = build_app_with_files(vec![file], 60);
+    for &hunk_idx in reviewed {
+        app.diff_state.cursor_line = app.hunk_header_line(0, hunk_idx).expect("missing header");
+        app.toggle_hunk_reviewed();
+    }
+    app
+}
+
+/// Expander directions and whether a "lines hidden" row shows for the gap
+/// before hunk 1.
+fn gap_before_second_hunk(app: &App) -> (Vec<ExpandDirection>, bool) {
+    let gap = GapId {
+        file_idx: 0,
+        hunk_idx: 1,
+    };
+    let directions = app
+        .line_annotations
+        .iter()
+        .filter_map(|line| match line {
+            AnnotatedLine::Expander { gap_id, direction } if *gap_id == gap => Some(*direction),
+            _ => None,
+        })
+        .collect();
+    let hidden = app
+        .line_annotations
+        .iter()
+        .any(|line| matches!(line, AnnotatedLine::HiddenLines { gap_id, .. } if *gap_id == gap));
+    (directions, hidden)
+}
+
+#[test]
+fn gap_below_collapsed_hunk_keeps_up_expander_of_open_hunk() {
+    let app = app_with_hunk_reviewed(vec![make_hunk(1, 3), make_hunk(30, 2)], &[0]);
+    assert!(app.should_collapse_hunk(0, 0));
+    assert!(!app.should_collapse_hunk(0, 1));
+    assert_eq!(
+        gap_before_second_hunk(&app),
+        (vec![ExpandDirection::Up], true)
+    );
+}
+
+#[test]
+fn gap_above_collapsed_hunk_keeps_down_expander() {
+    let app = app_with_hunk_reviewed(vec![make_hunk(1, 3), make_hunk(30, 2)], &[1]);
+    assert!(!app.should_collapse_hunk(0, 0));
+    assert!(app.should_collapse_hunk(0, 1));
+    assert_eq!(
+        gap_before_second_hunk(&app),
+        (vec![ExpandDirection::Down], true)
+    );
+}
+
+#[test]
+fn gap_between_two_collapsed_hunks_stays_hidden() {
+    let app = app_with_hunk_reviewed(vec![make_hunk(1, 3), make_hunk(30, 2)], &[0, 1]);
+    assert_eq!(gap_before_second_hunk(&app), (vec![], false));
+    let gap_id = GapId {
+        file_idx: 0,
+        hunk_idx: 1,
+    };
+    assert!(app.gap_is_hidden(&gap_id));
+}
+
+#[test]
+fn expanding_up_next_to_collapsed_hunk_shows_lines_above_open_hunk() {
+    let mut app = app_with_hunk_reviewed(vec![make_hunk(1, 3), make_hunk(30, 2)], &[0]);
+    let gap_id = GapId {
+        file_idx: 0,
+        hunk_idx: 1,
+    };
+    app.expand_gap(gap_id.clone(), ExpandDirection::Up, Some(5))
+        .unwrap();
+    let header = app
+        .hunk_header_line(0, 1)
+        .expect("open hunk keeps its header");
+    for offset in 1..=5usize {
+        assert!(
+            matches!(
+                &app.line_annotations[header - offset],
+                AnnotatedLine::ExpandedContext { gap_id: id, .. } if *id == gap_id
+            ),
+            "row {offset} above the header is expanded context"
+        );
+    }
+    let nearest = &app.line_annotations[header - 1];
+    let AnnotatedLine::ExpandedContext { line_idx, .. } = nearest else {
+        unreachable!()
+    };
+    assert_eq!(
+        app.get_expanded_line(&gap_id, *line_idx)
+            .and_then(|l| l.new_lineno),
+        Some(29)
+    );
+    // 21 lines are still hidden, behind the Up expander.
+    assert_eq!(
+        gap_before_second_hunk(&app),
+        (vec![ExpandDirection::Up], true)
+    );
+}
+
+#[test]
+fn small_gap_next_to_collapsed_hunk_uses_single_up_expander() {
+    // Gap of 11 lines, below the batch size: no merged expander and no
+    // "lines hidden" row, only the open hunk's own `↑`.
+    let app = app_with_hunk_reviewed(vec![make_hunk(1, 3), make_hunk(15, 2)], &[0]);
+    assert_eq!(
+        gap_before_second_hunk(&app),
+        (vec![ExpandDirection::Up], false)
+    );
+    let app = app_with_hunk_reviewed(vec![make_hunk(1, 3), make_hunk(15, 2)], &[1]);
+    assert_eq!(
+        gap_before_second_hunk(&app),
+        (vec![ExpandDirection::Down], false)
+    );
 }
