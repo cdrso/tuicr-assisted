@@ -38,7 +38,7 @@ def main(s: Scenario) -> None:
     replace(assisted, {"assisted_version": 1, "chunks": [chunk("C1", "Ten", 10), chunk("C2", "Hundred", 100)]})
 
     tui = s.start("-w", "--assisted", str(assisted), cwd=repo)
-    tui.wait_for("model opinions").keys("Escape").wait_gone("model opinions")
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")
     tui.keys(">").wait_for("assisted C1 1/1").keys("a").wait_for("approved C1")  # round 1: C1 approved
 
     # Round 2: C1 carried over unchanged, C2 changed by the fix. F1 (a finding on C2) is resolved; F2 is resolved
@@ -58,7 +58,7 @@ def main(s: Scenario) -> None:
     tui.wait_for("round 2 · 1 changed · 1 unchanged", 15)
     tui.expect(r"C2 +changed +Hundred").expect(r"C1 +Ten")
     tui.reject("unanchored")  # F2 is history, not a problem
-    tui.keys("Escape").wait_gone("model opinions")
+    tui.keys("Escape").wait_gone("pointers, not verdicts")
     tui.keys("g", "g")  # the top of the diff: not on a stop, and the reload cleared the tour bookmark
     tui.keys(">").wait_for("assisted C2 1/1")
     tui.expect("┄ C2 · Hundred.*changed since round 1")

@@ -124,7 +124,7 @@ pub fn render_guide_panel(frame: &mut Frame, app: &mut App, area: Rect) {
             }
             let is_heading = row.target.is_none()
                 && (text.starts_with("  Tour")
-                    || text.starts_with("Not checked")
+                    || text.starts_with("The assistant did not look at")
                     || crate::app::HELP_HEADINGS.contains(&text.as_str()));
             if is_heading {
                 Line::from(Span::styled(text, dim.add_modifier(Modifier::BOLD)))

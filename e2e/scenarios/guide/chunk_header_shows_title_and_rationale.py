@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A stop gets a chunk header row above its hunk header: title, risk letter with its source, stop index, and
+# A stop gets a chunk header row above its hunk header: title, priority letter with its source, stop index, and
 # (on the chunk's first stop) the rationale prefixed with its source. `:assisted off` removes every header row.
 import json
 import os
@@ -33,10 +33,10 @@ def main(s: Scenario) -> None:
     write_assisted(path, [C1])
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
     tui.wait_for("assisted · not in a chunk")
-    tui.keys("Escape").wait_gone("model opinions")  # the Overview panel opens on load (T7)
+    tui.keys("Escape").wait_gone("pointers, not verdicts")  # the Overview panel opens on load (T7)
     tui.keys(">").wait_for("assisted C1 1/1")
     tui.wait_for("┄ C1 · ")
-    tui.wait_for(r"risk H \(AI review\)")
+    tui.wait_for(r"priority H \(assistant\)")
     tui.wait_for("author: ")
     tui.type(":assisted off").keys("Enter")
     tui.wait_gone("┄ C1")

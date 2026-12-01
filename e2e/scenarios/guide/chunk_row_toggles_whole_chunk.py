@@ -29,7 +29,7 @@ def main(s: Scenario) -> None:
     ]}))
 
     tui = s.start("-w", "--assisted", str(assisted), cwd=repo)
-    tui.wait_for("model opinions").keys("Escape").wait_gone("model opinions")
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")
     tui.keys(">").wait_for("assisted C1 1/2")
     tui.expect("alpha CHANGED").expect("beta CHANGED")
     tui.keys("k").wait_for(r"▶ +┄ C1 · Both files")  # the cursor on the chunk row

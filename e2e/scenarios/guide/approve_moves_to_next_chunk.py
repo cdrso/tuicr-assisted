@@ -27,7 +27,7 @@ def main(s: Scenario) -> None:
     ]}))
 
     tui = s.start("-w", "--assisted", str(assisted), cwd=repo)
-    tui.wait_for("model opinions").keys("Escape").wait_gone("model opinions")
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")
     tui.keys(">").wait_for("assisted C1 1/1")
     tui.keys("a").wait_for("approved C1 · now at C2")
     # The cursor row (`▶`) is C2's hunk header or its chunk row, and C2's code is on screen.

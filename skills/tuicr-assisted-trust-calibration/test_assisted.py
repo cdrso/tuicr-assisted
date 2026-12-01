@@ -298,15 +298,15 @@ class TestAssisted(Base):
         rc, out, err = cli("show", str(p))
         self.assertEqual(rc, 0, err)
         self.assertLess(out.index("C1 · "), out.index("C2 · "))
-        self.assertIn("risk H (AI review)", out)
-        self.assertIn("C2 · Second · risk ?", out)
+        self.assertIn("priority H (assistant)", out)
+        self.assertIn("C2 · Second · priority ?", out)
         self.assertIn("a.txt:2-4", out)
-        self.assertIn("▲ F1 a.txt:2 Boom", out)
-        self.assertIn("model opinions, not verdicts", out.splitlines()[0])
+        self.assertIn("▲ high priority · F1 a.txt:2 Boom", out)
+        self.assertIn("pointers, not verdicts", out.splitlines()[0])
         for bad in ("safe", "verified"):
             self.assertNotIn(bad, out.lower())
 
-    def test_show_uses_ai_review_label(self):
+    def test_show_uses_assistant_wording(self):
         g = self.assisted(task="t", summary="s")
         g["producer"] = {"name": "judge", "model": "m"}
         g["judge_limits"] = ["no tests"]
@@ -317,9 +317,12 @@ class TestAssisted(Base):
         rc, out, err = cli("show", str(self.write_assisted(g)))
         self.assertEqual(rc, 0, err)
         self.assertNotIn("judge", out.lower())
-        for want in ("risk H (AI review)", "(AI review, claim)", "Not checked by the AI review:",
-                     "model opinions, not verdicts"):
+        for want in ("priority H (assistant)", "△ worth a look · F1 a.txt:2 T", "(claim)",
+                     "The assistant did not look at:", "pointers, not verdicts", "Prepared by m",
+                     "Walkthrough (assistant)", "why (assistant)"):
             self.assertIn(want, out)
+        for bad in ("AI review", "model opinion", "Not checked", "risk H"):
+            self.assertNotIn(bad, out)
 
     def test_example_anchors_to_fixture(self):
         build_fixture(self.repo)

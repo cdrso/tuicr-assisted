@@ -30,9 +30,9 @@ The ideas behind `tuicr-assisted` come from JetBrains Research and Lund Universi
 (and in the [paper](https://arxiv.org/abs/2606.01969)):
 
 - **Overview first.** Before reading any code, get what an author would normally tell you: what the change is for,
-  what it touches, and what was not checked.
-- **Risk before reading.** Split the change into parts and rate each part's risk with reasons, so you know where your
-  attention is needed before you read a line.
+  what it touches, and what the assistant did not look at.
+- **Priority before reading.** Split the change into parts and give each part a review priority with reasons, so you
+  know where your attention is needed before you read a line.
 - **Then the code, part by part,** with the specific concerns shown on the lines they refer to.
 
 They call this trust calibration: spending review effort in proportion to the risk of each part of the change.
@@ -42,18 +42,18 @@ review itself stays with you.
 ## How it works
 
 1. Your agent finishes a change, and you ask it for an assisted review.
-2. A second model run, which never saw the conversation that produced the change, reads it and prepares the map: it
-   splits the change into chunks in reading order, rates each chunk's risk with reasons, points at lines worth a
+2. The assistant, a second model run that never saw the conversation that produced the change, reads it and prepares the map: it
+   splits the change into chunks in reading order, gives each chunk a review priority with reasons, points at lines worth a
    look (findings, each with a concrete failure scenario), and checks the claims the agent made about its own work.
 3. `tuicr-assisted` opens while that runs and shows the map next to the diff: an overview first, then the chunks in
-   order with their risk, then the code with the findings under the lines they refer to. You read the code, comment
+   order with their priority, then the code with the findings under the lines they refer to. You read the code, comment
    and approve chunk by chunk. Nothing is approved or commented for you.
 4. You send your comments to the agent. After it fixes them, ask again: round 2 keeps what did not change, with your
    approvals, and maps only the fix, including the agent's replies to your comments.
 
 `tuicr-assisted` never runs a model itself. The review is written by the coding agent you already use (Claude Code,
 Codex, OpenCode) through the included skill, into a plain JSON file that any other tool can also write
-([format](docs/ASSISTED-REVIEW.md#format-version-1)). Risk and findings are a model's opinion, not a verdict; only
+([format](docs/ASSISTED-REVIEW.md#format-version-1)). Priorities and findings are pointers, not verdicts; only
 your own comments reach the exported review.
 
 ## Terms
@@ -64,10 +64,10 @@ your own comments reach the exported review.
 | Chunk | One logical part of the change: the hunks, possibly in several files, that belong together (`C1`, `C2`, …) |
 | Stop | One hunk of a chunk. The tour moves stop by stop |
 | Tour | All chunks in reading order, then "Not in any chunk" for anything no chunk covers, so nothing is hidden |
-| Risk | How likely a chunk is to be wrong and how much that matters: `H`, `M`, `L`, or `?` when not assessed, always with reasons |
-| Finding | A specific concern the AI review attaches to a line, with a concrete failure scenario |
-| Claim | Something the agent says about its own work, such as "all callers updated". The AI review checks each one |
-| AI review | The second model run that maps and rates the change without seeing the conversation that produced it. It points; you judge |
+| Priority | How closely to read a chunk, from the assistant's estimate of risk (how likely it is to be wrong and how much that matters): `H`, `M`, `L`, or `?` when not assessed, always with reasons |
+| Finding | A specific point the assistant attaches to a line, with a concrete failure scenario |
+| Claim | Something the agent says about its own work, such as "all callers updated". The assistant checks each one |
+| Assistant | The second model run that maps the change without seeing the conversation that produced it. It points; you judge |
 | Approve | `a` on any hunk of a chunk marks the whole chunk reviewed |
 | Round | One pass of review. After the agent fixes your comments, round 2 reviews only what changed |
 
@@ -107,24 +107,24 @@ tuicr-assisted -w          # uncommitted changes; also -r main..HEAD, -r <commit
 | `?` in the Overview | How assisted review works, and the terms it uses |
 | `:wq` | Save and export your comments for the agent |
 
-Risk is `H`, `M` or `L`, or `?` when it was not assessed. Findings are `▲` (likely a problem), `△` (worth a look) or
-`✓` (checked). The full reference, including the file format, is [docs/ASSISTED-REVIEW.md](docs/ASSISTED-REVIEW.md).
+Priority is `H`, `M` or `L`, or `?` when it was not assessed, from the assistant's estimate of risk. Findings are `▲`
+(high priority), `△` (worth a look) or `✓` (looks handled). The full reference, including the file format, is [docs/ASSISTED-REVIEW.md](docs/ASSISTED-REVIEW.md).
 
 ## What it looks like in practice
 
-The demo above replays two real runs on a small example change (Claude Code, AI review by Claude Opus). The agent's
+The demo above replays two real runs on a small example change (author: Claude Code, assistant: Claude Opus). The agent's
 change came with three claims about its own work: transfers never lose money, the daily limit is enforced, and the
-tests cover the new behaviour. The AI review contradicted all three, each with a scenario: a transfer to an unknown
+tests cover the new behaviour. The assistant contradicted all three, each with a scenario: a transfer to an unknown
 account debits the sender and credits nobody, the "daily" limit caps each transfer only, and the tests cover only the
-successful case. The agent then rewrote the transfer and replied to the comments. In round 2, the AI review confirmed
+successful case. The agent then rewrote the transfer and replied to the comments. In round 2, the assistant confirmed
 the reply "#1: transfer now checks the balance before moving any money" as far as it goes, kept the unknown-account
 problem open, found that the reply "#2: added a test for the daily limit" points to a test that only asserts `True`,
 and found that the rewrite had dropped the check for zero and negative amounts.
 
 ## Limits
 
-- The AI review takes two to six minutes and uses your agent's model quota.
-- Its ratings and findings can be wrong in both directions. It tells you where to look first, not what to conclude.
+- The assistant takes two to six minutes and uses your agent's model quota.
+- Its priorities and findings can be wrong in both directions. It tells you where to look first, not what to conclude.
 - Pull requests are supported on GitHub only. The automatic file location needs a git repository.
 - The skill needs an agent that can run shell commands and, ideally, start a subagent with a fresh context.
 

@@ -41,13 +41,14 @@ def main(s: Scenario) -> None:
     path = s.dir / "assisted.json"
     write_assisted(path, [MAIN, README])
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
-    tui.wait_for("model opinions, not verdicts")
-    tui.wait_for("AI review by test-model")
+    tui.wait_for("pointers, not verdicts")
+    tui.wait_for("prepared by test-model")
     tui.wait_for("C2 +Docs")
+    tui.wait_for("priority +hunks +findings")  # the Tour column header
     tui.keys("j", "Enter")
-    tui.wait_gone("model opinions")
+    tui.wait_gone("pointers, not verdicts")
     tui.wait_for("assisted C2 1/")
     # `;o` opens the panel again, `Esc` closes it.
-    tui.keys(";o").wait_for("model opinions, not verdicts")
-    tui.keys("Escape").wait_gone("model opinions")
+    tui.keys(";o").wait_for("pointers, not verdicts")
+    tui.keys("Escape").wait_gone("pointers, not verdicts")
     tui.quit()

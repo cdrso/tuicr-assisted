@@ -536,27 +536,24 @@ fn pending_status_names_the_running_review_and_its_age() {
     let at = |t: &str| app.guide_pending_status(parse_utc(t));
     assert_eq!(
         at("2026-01-02T13:40:20Z"),
-        "assisted \u{b7} AI review running (<1 min)"
+        "assisted \u{b7} preparing (<1 min)"
     );
     assert_eq!(
         at("2026-01-02T13:43:30Z"),
-        "assisted \u{b7} AI review running (3 min)"
+        "assisted \u{b7} preparing (3 min)"
     );
     assert_eq!(
         at("2026-01-02T15:40:00Z"),
-        "assisted \u{b7} AI review running (120 min)"
+        "assisted \u{b7} preparing (120 min)"
     );
     assert_eq!(
         at("2026-01-02T13:39:00Z"),
-        "assisted \u{b7} AI review running (<1 min)",
+        "assisted \u{b7} preparing (<1 min)",
         "a clock behind the producer's reads as just started"
     );
     // The live status carries the same words (the age is whatever it is now).
     let text = app.guide_status_text().unwrap();
-    assert!(
-        text.starts_with("assisted \u{b7} AI review running ("),
-        "{text}"
-    );
+    assert!(text.starts_with("assisted \u{b7} preparing ("), "{text}");
 }
 
 #[test]
@@ -567,11 +564,11 @@ fn pending_age_falls_back_to_the_file_modification_time() {
     let now: chrono::DateTime<Utc> = mtime.into();
     assert_eq!(
         app.guide_pending_status(now + chrono::Duration::seconds(5)),
-        "assisted \u{b7} AI review running (<1 min)"
+        "assisted \u{b7} preparing (<1 min)"
     );
     assert_eq!(
         app.guide_pending_status(now + chrono::Duration::minutes(7)),
-        "assisted \u{b7} AI review running (7 min)"
+        "assisted \u{b7} preparing (7 min)"
     );
 }
 
@@ -591,7 +588,7 @@ fn pending_overview_shows_the_file_and_a_started_row() {
         .collect();
     assert!(
         rows.iter()
-            .any(|r| *r == format!("AI review running \u{b7} started {local}")),
+            .any(|r| *r == format!("preparing \u{b7} started {local}")),
         "{rows:?}"
     );
     assert!(
@@ -608,13 +605,9 @@ fn final_file_has_no_running_row_or_segment() {
     assert!(
         !app.guide_panel_rows(80)
             .iter()
-            .any(|r| r.text.contains("AI review running"))
+            .any(|r| r.text.contains("preparing"))
     );
-    assert!(
-        !app.guide_status_text()
-            .unwrap()
-            .contains("AI review running")
-    );
+    assert!(!app.guide_status_text().unwrap().contains("preparing"));
 }
 
 #[test]
@@ -629,10 +622,7 @@ fn the_reload_that_drops_pending_says_the_review_finished() {
     app.reload_guide();
 
     assert!(!app.guide_pending());
-    assert_eq!(
-        message(&app),
-        "assisted review: AI review finished \u{b7} 1 chunk"
-    );
+    assert_eq!(message(&app), "assisted review: ready \u{b7} 1 chunk");
 
     // An ordinary reload keeps saying "reloaded".
     write(
@@ -659,10 +649,7 @@ fn the_reload_that_drops_pending_says_the_review_finished() {
         ),
     );
     app.reload_guide();
-    assert_eq!(
-        message(&app),
-        "assisted review: AI review finished \u{b7} 2 chunks"
-    );
+    assert_eq!(message(&app), "assisted review: ready \u{b7} 2 chunks");
 }
 
 #[test]
@@ -679,10 +666,7 @@ fn pending_to_final_through_the_poll_says_finished() {
     // The stamp (mtime, len) must differ: the final file is longer.
     write(&path, &final_guide());
     assert!(app.poll_guide_changes());
-    assert_eq!(
-        message(&app),
-        "assisted review: AI review finished \u{b7} 1 chunk"
-    );
+    assert_eq!(message(&app), "assisted review: ready \u{b7} 1 chunk");
 }
 
 // ---- re-anchoring ----

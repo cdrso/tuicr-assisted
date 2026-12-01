@@ -1292,7 +1292,7 @@ fn first_stop_rows_include_rationale_up_to_three_lines() {
         &[rich_chunk("C1", "Batch", "src/a.rs", "let x = 1;", &extra)],
     );
     let rows = app.guide_header_rows(0, 0, 50);
-    assert_eq!(rows[0].text, "┄ C1 · Batch · risk H (AI review) · 1/1");
+    assert_eq!(rows[0].text, "┄ C1 · Batch · priority H (assistant) · 1/1");
     assert!(rows[0].is_title);
     assert_eq!(rows[0].risk, Some(crate::guide::model::Level::High));
     assert_eq!(rows.len(), 4, "{rows:?}");
@@ -1325,7 +1325,7 @@ fn later_stop_has_title_row_only() {
     let first = app.guide_header_rows(0, 0, 60);
     assert_eq!(first.len(), 2, "{first:?}");
     assert!(first[0].text.ends_with("· 1/2"), "{first:?}");
-    assert_eq!(first[1].text, "  AI review: why");
+    assert_eq!(first[1].text, "  assistant: why");
     let later = app.guide_header_rows(0, 1, 60);
     assert_eq!(later.len(), 1, "{later:?}");
     assert!(later[0].text.ends_with("· 2/2"), "{later:?}");
@@ -1343,7 +1343,7 @@ fn reviewed_hunk_shows_title_with_check_only() {
     let rows = app.guide_header_rows(0, 0, 60);
     assert_eq!(
         texts(&rows),
-        vec!["┄ ✓ C1 · Batch · risk H (AI review) · 1/1"]
+        vec!["┄ ✓ C1 · Batch · priority H (assistant) · 1/1"]
     );
 }
 
@@ -1357,7 +1357,7 @@ fn shared_hunk_title_names_other_chunks() {
         ],
     );
     let rows = app.guide_header_rows(0, 0, 80);
-    assert_eq!(rows[0].text, "┄ C1 · One · risk ? · 1/1 · also C3");
+    assert_eq!(rows[0].text, "┄ C1 · One · priority ? · 1/1 · also C3");
 }
 
 #[test]
@@ -1370,7 +1370,7 @@ fn implicit_chunk_header_uses_dash_and_title() {
         &[rich_chunk("C1", "One", "src/a.rs", "let x = 1;", "")],
     );
     let rows = app.guide_header_rows(1, 0, 80);
-    assert_eq!(rows[0].text, "┄ — · Not in any chunk · risk ? · 1/1");
+    assert_eq!(rows[0].text, "┄ — · Not in any chunk · priority ? · 1/1");
 }
 
 #[test]
@@ -1625,7 +1625,7 @@ fn panel_rows_show_task_summary_and_tour_in_order() {
     let checks = pos_of(&rows, "Checks");
     let limits = pos_of(
         &rows,
-        "Not checked by the AI review: did not run tests \u{b7} did not read generated code",
+        "The assistant did not look at: did not run tests \u{b7} did not read generated code",
     );
     let tour = pos_of(&rows, "Tour");
     let c1 = pos_of(&rows, "C1");
@@ -1654,7 +1654,7 @@ fn panel_rows_show_task_summary_and_tour_in_order() {
     );
     assert!(rows.iter().any(|r| r.contains("\u{2013} e2e")), "{rows:#?}");
     assert!(
-        rows[tour].contains("risk")
+        rows[tour].contains("priority")
             && rows[tour].contains("hunks")
             && rows[tour].contains("findings")
     );
@@ -1674,7 +1674,7 @@ fn rows_for_absent_data_are_omitted() {
         "Summary",
         "Touches",
         "Checks",
-        "Not checked",
+        "did not look at",
         "Findings",
         "Claims",
         "Walkthrough",
@@ -1704,11 +1704,11 @@ fn tour_row_shows_risk_letter_source_and_hunk_counts() {
     let rows = row_texts(&app, 100);
     let c1 = &rows[pos_of(&rows, "C1")];
     assert!(c1.contains("Transactional batch"), "{c1}");
-    assert!(c1.contains("H AI review"), "{c1}");
+    assert!(c1.contains("H assistant"), "{c1}");
     assert!(c1.contains("0/3"), "{c1}");
     assert!(c1.contains("\u{25b2}1 \u{25b3}1"), "{c1}");
     let c2 = &rows[pos_of(&rows, "C2")];
-    assert!(c2.contains("M AI review") && c2.contains("0/1"), "{c2}");
+    assert!(c2.contains("M assistant") && c2.contains("0/1"), "{c2}");
 }
 
 #[test]
@@ -1746,14 +1746,14 @@ fn implicit_chunk_row_shows_question_mark() {
 }
 
 #[test]
-fn header_says_model_opinions_not_verdicts() {
+fn header_says_pointers_not_verdicts() {
     let (app, _dir) = rich_app();
     let (left, right) = app.guide_panel_title(120);
     // The time is `created_at` in the system time zone (see `overview_title_time_is_local`).
     assert_eq!(
         left,
         format!(
-            " Overview \u{b7} AI review by claude-sonnet-5-5 \u{b7} {} \u{b7} 74s \u{b7} model opinions, not verdicts ",
+            " Overview \u{b7} prepared by claude-sonnet-5-5 \u{b7} {} \u{b7} 74s \u{b7} pointers, not verdicts ",
             local_hhmm("2026-01-02T13:40:12Z")
         )
     );
@@ -1765,8 +1765,8 @@ fn header_says_model_opinions_not_verdicts() {
             {"id": "C1", "title": "T", "ranges": [range("src/a.rs", "let x = 1;")]}]}),
     );
     let (left, _) = bare.guide_panel_title(120);
-    assert!(left.contains("AI review by unknown model"), "{left}");
-    assert!(left.contains("model opinions, not verdicts"), "{left}");
+    assert!(left.contains("prepared by unknown model"), "{left}");
+    assert!(left.contains("pointers, not verdicts"), "{left}");
 }
 
 fn select(app: &mut App, target: PanelTarget) {
@@ -2098,7 +2098,7 @@ fn panel_draws_in_place_of_the_diff() {
                 + "\n"
         })
         .collect();
-    assert!(screen.contains("model opinions, not verdicts"), "{screen}");
+    assert!(screen.contains("pointers, not verdicts"), "{screen}");
     assert!(screen.contains("0/2 approved"), "{screen}");
     assert!(
         screen.contains("\u{25b8} C1"),
@@ -2187,8 +2187,13 @@ fn no_screen_text_says_judge() {
         all.iter().all(|t| !t.to_lowercase().contains("judge")),
         "{all:#?}"
     );
-    assert!(all.iter().any(|t| t.contains("AI review")), "{all:#?}");
-    assert!(all.iter().any(|t| t.contains("AI review: why")), "{all:#?}");
+    assert!(all.iter().any(|t| t.contains("assistant")), "{all:#?}");
+    assert!(all.iter().any(|t| t.contains("assistant: why")), "{all:#?}");
+    assert!(
+        all.iter()
+            .any(|t| t.contains("Walkthrough (assistant, 2 lines)")),
+        "{all:#?}"
+    );
 }
 
 #[test]
@@ -2200,7 +2205,7 @@ fn header_title_shows_finding_counts() {
     assert!(
         rows[0]
             .text
-            .contains("risk H (AI review) \u{b7} \u{25b2}1 \u{25b3}1 \u{b7} "),
+            .contains("priority H (assistant) \u{b7} \u{25b2}1 \u{25b3}1 \u{b7} "),
         "{rows:?}"
     );
     assert!(!rows[0].text.contains('\u{2713}'), "{rows:?}");
@@ -2232,7 +2237,7 @@ fn header_counts_omit_zero_and_checked() {
     let _dir = load_value(&mut app, g);
     let t = app.guide_header_rows(0, 0, 120)[0].text.clone();
     assert!(!t.contains('\u{25b2}') && !t.contains('\u{25b3}'), "{t}");
-    assert!(t.contains("risk H (AI review) \u{b7} 1/"), "{t}");
+    assert!(t.contains("priority H (assistant) \u{b7} 1/"), "{t}");
 }
 
 #[test]
@@ -2333,7 +2338,7 @@ fn finding_rows_appear_below_their_line() {
 }
 
 #[test]
-fn finding_rows_text_uses_ai_review_label_and_glyphs() {
+fn finding_rows_text_uses_priority_wording_and_glyphs() {
     let (app, _d) = finding_app(&[
         attention(2),
         finding_json("F2", "review", 2, "Check the lock order", ""),
@@ -2342,15 +2347,15 @@ fn finding_rows_text_uses_ai_review_label_and_glyphs() {
     let first = |pos| app.guide_finding_rows(pos, 100)[0].clone();
     assert_eq!(
         first(0).text,
-        "\u{25b2} AI review flagged \u{b7} bug \u{b7} Drops the name"
+        "\u{25b2} high priority \u{b7} bug \u{b7} Drops the name"
     );
     assert_eq!(
         first(1).text,
-        "\u{25b3} AI review: worth a look \u{b7} bug \u{b7} Check the lock order"
+        "\u{25b3} worth a look \u{b7} bug \u{b7} Check the lock order"
     );
     assert_eq!(
         first(2).text,
-        "\u{2713} AI review checked \u{b7} Bounds are checked"
+        "\u{2713} looks handled \u{b7} Bounds are checked"
     );
     assert!(first(0).is_title);
     let rows = app.guide_finding_rows(0, 100);
@@ -2842,7 +2847,7 @@ fn help_has_the_two_opening_sections_and_a_terms_section() {
         ("Chunk", "one logical part of the change"),
         ("Stop", "one hunk of a chunk"),
         ("Tour", "the chunks in reading order"),
-        ("AI review", "a second model that reviews the change"),
+        ("Assistant", "a second model run that maps the change"),
         ("Author", "the agent that made the change"),
         ("Approve", "marks all its hunks reviewed at once"),
     ] {
@@ -2870,6 +2875,43 @@ fn help_copy_credits_the_paper_and_names_no_single_agent() {
         assert!(all.contains(needle), "missing {needle:?}:\n{all}");
     }
     assert!(!all.contains("Claude"), "{all}");
+}
+
+#[test]
+fn help_copy_uses_assistant_and_priority_wording() {
+    let (mut app, _dir) = rich_app();
+    app.guide.panel_expanded.push(PanelSection::Help);
+    let rows = row_texts(&app, 300);
+    let all = rows.join("\n");
+    for needle in [
+        "A separate assistant, a second model run",
+        "Priorities and findings are the assistant's pointers, not verdicts",
+        "Priorities and findings are pointers, not verdicts. Only your own comments are exported.",
+        "it points, you judge.",
+    ] {
+        assert!(all.contains(needle), "missing {needle:?}:\n{all}");
+    }
+    for (label, text) in [
+        ("Priority", "H read closely"),
+        ("", "the assistant's estimate of risk"),
+        ("Findings", "\u{25b2} high priority"),
+        ("Claims", "the assistant tests each one."),
+        ("Not looked at", "files the assistant did not examine"),
+    ] {
+        assert!(
+            rows.iter()
+                .any(|r| r.starts_with(&format!("  {label}")) && r.contains(text)),
+            "missing {label:?} {text:?}:\n{all}"
+        );
+    }
+    assert!(
+        all.contains("? does not mean low, and L does not mean safe."),
+        "{all}"
+    );
+    assert!(
+        !all.contains("AI review") && !all.contains("model's opinion"),
+        "{all}"
+    );
 }
 
 #[test]
@@ -3521,14 +3563,14 @@ fn next_stop_without_a_bookmark_goes_to_the_first_stop_when_all_or_none_reviewed
 }
 
 #[test]
-fn pending_overview_title_names_the_running_review() {
+fn pending_overview_title_says_preparing() {
     let (app, _d) = round_app(serde_json::json!({
         "assisted_version": 1, "status": "pending", "chunks": []}));
     assert!(app.guide_pending());
     let (left, _) = app.guide_panel_title(200);
     assert_eq!(
         left,
-        " Overview \u{b7} AI review running \u{b7} model opinions, not verdicts "
+        " Overview \u{b7} preparing \u{b7} pointers, not verdicts "
     );
 }
 

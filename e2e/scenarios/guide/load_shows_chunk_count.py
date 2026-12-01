@@ -33,5 +33,5 @@ def main(s: Scenario) -> None:
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
     tui.wait_for("assisted · not in a chunk · 0/3 approved")  # C1, C2 and the implicit chunk
     tui.wait_for("Files · 0/8")
-    tui.keys("Escape").wait_gone("model opinions")  # the Overview panel opens on load (T7)
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")  # the Overview panel opens on load (T7)
     tui.quit()

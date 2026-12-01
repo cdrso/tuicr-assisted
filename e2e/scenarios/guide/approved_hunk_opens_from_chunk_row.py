@@ -27,7 +27,7 @@ def main(s: Scenario) -> None:
     ]}))
 
     tui = s.start("-w", "--assisted", str(assisted), cwd=repo)
-    tui.wait_for("model opinions").keys("Escape").wait_gone("model opinions")
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")
     # `a` moves on to the next open chunk, so the chunk approved here is the last of the tour (C2, the earlier hunk
     # in the file) while C1 stays open: the cursor stays on C2's collapsed hunk and the file stays open.
     tui.keys(">").wait_for("assisted C1 1/1").keys(">").wait_for("assisted C2 1/1")

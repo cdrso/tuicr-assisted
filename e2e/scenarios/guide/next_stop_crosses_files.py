@@ -30,7 +30,7 @@ def main(s: Scenario) -> None:
     write_assisted(path, [C1])
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
     tui.wait_for("assisted · not in a chunk")
-    tui.keys("Escape").wait_gone("model opinions")  # the Overview panel opens on load (T7)
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")  # the Overview panel opens on load (T7)
     tui.keys(">").wait_for("assisted C1 1/2")
     tui.keys(">").wait_for("assisted C1 2/2")
     tui.keys(">").wait_for("assisted — 1/")

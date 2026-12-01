@@ -3,7 +3,7 @@
 Assisted review helps you decide where to spend your attention when you review a change, typically one written by
 an AI agent. It reads an assisted-review file: a JSON file, produced outside tuicr (by an agent, a script, or a
 person), that describes the diff as an ordered tour of the changes grouped into chunks, with why each chunk matters,
-how risky it is, and findings from a separate AI review. tuicr shows the file next to the diff. It never calls a model
+how much attention it needs, and findings from a separate assistant. tuicr shows the file next to the diff. It never calls a model
 and never works out risk: it reads the file, matches it to the diff on screen, and shows what the file says.
 
 ## Trust calibration
@@ -18,16 +18,16 @@ quickly, and know which is which before you start.
 
 Assisted review goes from the whole change down to single lines:
 
-1. **Overview.** What the change is for, what it touches, what the author claims about it, and what the AI review did
-   not check. This is the Overview panel, the first thing you see.
-2. **Chunks with risk.** The change is split into chunks, each with a risk rating and the reasons for it, so you can
-   decide where to spend time before you read any code.
-3. **Code.** You read the code chunk by chunk, in tour order, with the AI review's findings under the lines they
+1. **Overview.** What the change is for, what it touches, what the author claims about it, and what the assistant did
+   not look at. This is the Overview panel, the first thing you see.
+2. **Chunks with priority.** The change is split into chunks, each with a review priority and the reasons for it, so
+   you can decide where to spend time before you read any code.
+3. **Code.** You read the code chunk by chunk, in tour order, with the assistant's findings under the lines they
    refer to, and approve each chunk when you are done with it.
 
-The chunks, ratings and findings come from a separate AI review that never saw the conversation that produced the
-change, so the author does not grade its own work. They are a model's opinion, not a verdict: they tell you where to
-look first, never what to conclude. Every hunk stays on the tour, including the ones no chunk covers, and only your
+The chunks, priorities and findings come from a separate assistant, a second model run that never saw the
+conversation that produced the change, so the author does not grade its own work. They are pointers, not verdicts:
+they tell you where to look first, never what to conclude. Every hunk stays on the tour, including the ones no chunk covers, and only your
 own comments reach the export.
 
 The approach and most of the terms below come from the paper *Trust-Calibrated Code Review: A Participatory Design
@@ -42,14 +42,14 @@ JetBrains Research, ESEM 2026, [arXiv:2606.01969](https://arxiv.org/abs/2606.019
 | Hunk | A block of changed lines in one file, with a few unchanged lines around it. Its header row, for example `@@ -12,7 +12,9 @@`, gives the first line number and the line count on the old and the new side. `R` marks a hunk reviewed, which collapses it to its header; `Enter` on the header opens or closes it, reviewed or not, without changing the mark |
 | Context | The unchanged lines between hunks. tuicr hides them; `Enter` on an `↑ expand` or `↓ expand` row shows up to 20 more |
 | Author | The agent that made the change. It may add the task, a summary, a walkthrough and claims to the file |
-| AI review | A second model run, separate from the author, that reads the diff without seeing the conversation that produced it. It writes the chunks, the risk ratings and the findings. The file format calls it `judge` |
-| Chunk | One logical part of the change: the hunks, possibly in several files, that belong together. Each chunk has an id (`C1`), a title, a rationale and a risk. `Enter` on its header row opens or closes all its hunks at once |
+| Assistant | A second model run, separate from the author, that maps the diff without seeing the conversation that produced it. It writes the chunks, the priorities and the findings; it points, you judge. The file format calls it `judge` |
+| Chunk | One logical part of the change: the hunks, possibly in several files, that belong together. Each chunk has an id (`C1`), a title, a rationale and a priority. `Enter` on its header row opens or closes all its hunks at once |
 | Stop | One hunk of a chunk, or a whole file for a binary or hunk-less file. A chunk with three hunks has three stops |
 | Tour | All stops in reading order, chunk by chunk, ending with "Not in any chunk" (`—`), which holds every hunk that no chunk covers |
-| Risk | Likelihood of a defect times its impact: `H` high (do not merge without a human reading it), `M` medium (worth a careful read), `L` low (mechanical or low impact), `?` not assessed. Each rating carries its reasons and its source: `AI review`, `author`, `heuristic` or `you` |
-| Finding | A specific concern the AI review attaches to a line: `▲` likely a problem, `△` worth a look, `✓` checked (a concern a reviewer would have, and why it is handled). `▲` and `△` findings carry a failure scenario: the input or state under which the code does the wrong thing, and what goes wrong |
-| Claim | A statement the author makes about its own work, for example "all callers updated". The AI review checks each one; a contradicted claim becomes a `▲` finding |
-| Not checked | What the AI review did not examine, for example files it did not read or tests it did not run. Read those parts yourself |
+| Priority | How closely to read a chunk: `H` read closely (do not merge without a human reading it), `M` careful read, `L` quick check, `?` not assessed. It is the assistant's estimate of risk, the likelihood of a defect times its impact. Each priority carries its reasons and its source: `assistant`, `author`, `heuristic` or `you`. The file format calls it `risk` |
+| Finding | A specific point the assistant attaches to a line: `▲` high priority, `△` worth a look, `✓` looks handled (a concern a reviewer would have, and why it is handled). `▲` and `△` findings carry a failure scenario: the input or state under which the code does the wrong thing, and what goes wrong |
+| Claim | A statement the author makes about its own work, for example "all callers updated". The assistant checks each one; a contradicted claim becomes a `▲` finding |
+| Not looked at | What the assistant did not examine, for example files it did not read or tests it did not run. Read those parts yourself |
 | Approve | `a` on any hunk of a chunk marks all of its hunks reviewed at once, which makes the chunk approved; `a` again undoes it. You do not need `R` on each hunk |
 | Unanchored | An item in the file that no longer matches the diff, because the code changed after the file was written. It is listed in the Overview panel, never drawn on the wrong lines |
 
@@ -104,8 +104,8 @@ The header carries a status segment while a file path is set:
 
 | Segment | Meaning |
 |---|---|
-| `assisted · AI review running (2 min)` | The producer is still working (see [While the AI review runs](#while-the-ai-review-runs)) |
-| `assisted C1 2/3 · H · 0/3 approved` | The cursor is on stop 2 of 3 of chunk C1, which has high risk (`H`, `M`, `L`, or `?` when the file gives none); 0 of 3 chunks are approved |
+| `assisted · preparing (2 min)` | The producer is still working (see [While the assistant prepares](#while-the-assistant-prepares)) |
+| `assisted C1 2/3 · H · 0/3 approved` | The cursor is on stop 2 of 3 of chunk C1, which has high priority (`H`, `M`, `L`, or `?` when the file gives none); 0 of 3 chunks are approved |
 | `assisted · not in a chunk · 0/3 approved` | The cursor is not on a stop of the tour |
 | `assisted — 1/6 · ? · 0/3 approved` | The cursor is in the implicit "Not in any chunk" chunk, shown as `—` |
 | `… · 1 unanchored` | Appended when 1 item no longer matches the diff |
@@ -117,16 +117,16 @@ A chunk counts as approved when all of its anchored hunks are reviewed in this s
 Nothing is shown while there is no file. `:assisted` then answers
 `no assisted review for this diff yet · ask your coding agent for one`.
 
-### While the AI review runs
+### While the assistant prepares
 
-A producer can write the file before its AI review has finished, with the top-level field `"status": "pending"`. The
-status segment then reads `assisted · AI review running (2 min)`, counted from `producer.created_at` (or the file's
-modification time), the Overview title reads `Overview · AI review running · model opinions, not verdicts`, and the
+A producer can write the file before the assistant has finished, with the top-level field `"status": "pending"`. The
+status segment then reads `assisted · preparing (2 min)`, counted from `producer.created_at` (or the file's
+modification time), the Overview title reads `Overview · preparing · pointers, not verdicts`, and the
 panel shows what the file already holds, typically the task, summary, claims and walkthrough from the agent that made
-the change, with a row `AI review running · started 14:02` (local time, as the time in the title). When the final
-file replaces it, the message is `assisted review: AI review finished · 5 chunks`. The tuicr-assisted-trust-calibration
-skill writes the pending file and opens tuicr before it starts the AI review, so you can read the summary and the code
-while it runs.
+the change, with a row `preparing · started 14:02` (local time, as the time in the title). When the final
+file replaces it, the message is `assisted review: ready · 5 chunks`. The tuicr-assisted-trust-calibration
+skill writes the pending file and opens tuicr before it starts the assistant, so you can read the summary and the code
+while it works.
 
 ### Reloading
 
@@ -155,16 +155,16 @@ before you read any code. It opens by itself on the first successful load in a t
 `q` close it.
 
 ```
-┌ Overview · AI review by claude-sonnet-5-5 · 13:40 · 74s · model opinions, not verdicts ──────── 1/4 approved ┐
+┌ Overview · prepared by claude-sonnet-5-5 · 13:40 · 74s · pointers, not verdicts ──── 1/4 approved ┐
 │ Task      Batch-insert records in one transaction                                                 │
 │ Summary   Service wraps writes in one transaction.                                                │
 │ Touches   dependency manifest                                                                     │
 │ Checks    ✓ cargo test -p store (212 passed)                                                      │
-│ Not checked by the AI review: did not run tests · did not read generated code                     │
+│ The assistant did not look at: did not run tests · did not read generated code                    │
 │                                                                                                   │
-│   Tour                                      risk        hunks   findings                          │
-│ ▸ C1  Transactional batch in AaaaService    H AI review  0/3     ▲1 △1                             │
-│   C2  Processor delegates to repo           M AI review  2/2 ✓                                     │
+│   Tour                                      priority    hunks   findings                          │
+│ ▸ C1  Transactional batch in AaaaService    H assistant 0/3     ▲1 △1                             │
+│   C2  Processor delegates to repo           M assistant 2/2 ✓                                     │
 │   —   Not in any chunk                      ?           0/1                                       │
 │ ▸ Findings (3)  ▲1 △1 ✓1 — Enter to expand                                                        │
 │ ▸ Claims (2) — Enter to expand                                                                    │
@@ -173,11 +173,11 @@ before you read any code. It opens by itself on the first successful load in a t
 ```
 
 - Rows whose data the file does not carry are left out (no `task`, no Task row). `✓` / `✗` / `–` in front of a check
-  mean pass / fail / not run. The header says whose opinions these are: the producer's model (`unknown model` when the
+  mean pass / fail / not run. The header says who prepared it: the producer's model (`unknown model` when the
   file names none) and when it ran.
-- The Tour lists one row per chunk in tour order, then the implicit "Not in any chunk" chunk (`—`, risk `?`). The
+- The Tour lists one row per chunk in tour order, then the implicit "Not in any chunk" chunk (`—`, priority `?`). The
   hunks column is reviewed over total stops, with `✓` once the chunk is approved; the findings column counts the
-  AI review findings for the chunk (`▲` attention, `△` review, `✓` checked).
+  assistant findings for the chunk (`▲` attention, `△` review, `✓` checked).
 - Findings, Claims, Unanchored (with the reason each item no longer matches) and Walkthrough are collapsed sections;
   `Enter` on one expands or collapses it. A finding reads `▲ F1 src/x.rs:17 <title>` with its failure scenario (or
   body) indented below.
@@ -185,13 +185,13 @@ before you read any code. It opens by itself on the first successful load in a t
   closes the panel and goes to the chunk's first unreviewed stop (its first stop when all are reviewed), as `>` would,
   and sets the tour bookmark. `Enter` on a finding closes the panel and puts the cursor on the finding's line.
   `>` closes the panel and continues the tour. `?` expands or collapses [How does this work?](#how-does-this-work).
-- Everything shown is the file's own content, model opinions rather than verdicts; nothing here is computed by tuicr.
+- Everything shown is the file's own content, pointers rather than verdicts; nothing here is computed by tuicr.
 
 ### How does this work?
 
 The first section of the panel is `▸ How does this work?  ?`, collapsed to one row. It explains trust calibration
 and the approach (see [Trust calibration](#trust-calibration) and [The approach](#the-approach)), where the file comes
-from, the main [terms](#terms), how to read risk and findings, the suggested workflow and the keys. The text is fixed
+from, the main [terms](#terms), how to read priorities and findings, the suggested workflow and the keys. The text is fixed
 and does not come from the assisted-review file. `Enter` on the row expands it. `?` in the panel expands it, selects
 it and scrolls it to the top; `?` again collapses it. `:assisted help` opens the panel from the diff view and does the
 same.
@@ -227,17 +227,17 @@ are gone.
 Every hunk that is a stop gets a header block directly above its `@@` line while an assisted-review file is loaded:
 
 ```
-┄ C1 · Transactional batch in AaaaService · risk H (AI review) · ▲1 △1 · 1/3
+┄ C1 · Transactional batch in AaaaService · priority H (assistant) · ▲1 △1 · 1/3
   author: Moves the batch commit into one transaction so a mid-batch failure cannot leave the store half written.
 ```
 
-- Line 1 is the chunk id, its title (cut with `…` to fit), the risk letter `H`/`M`/`L`/`?` with who gave it in
-  parentheses (`risk ?` when the file gives none), and the chunk's open finding counts (`▲` attention, `△` review;
+- Line 1 is the chunk id, its title (cut with `…` to fit), the priority letter `H`/`M`/`L`/`?` with who gave it in
+  parentheses (`priority ?` when the file gives none), and the chunk's open finding counts (`▲` attention, `△` review;
   zero counts and `✓` checked are left out), and this stop's place in the chunk (`1/3`). Colours are a heat scale, red
-  for high, orange for medium, yellow for low, dim for `?`; green is never used for risk. A hunk shared by several
+  for high, orange for medium, yellow for low, dim for `?`; green is never used for priority. A hunk shared by several
   chunks names the others: ` · also C3`. The implicit chunk shows `—` and "Not in any chunk".
-- On a chunk's first stop only, up to three rows of its rationale follow, prefixed with their source (`author:` or `AI
-  review:`), ending in `…` if cut. The title row is coloured by risk; the letter is always there, so colour is never
+- On a chunk's first stop only, up to three rows of its rationale follow, prefixed with their source (`author:` or
+  `assistant:`), ending in `…` if cut. The title row is coloured by priority; the letter is always there, so colour is never
   the only signal.
 - A reviewed hunk (collapsed by tuicr) shows only the title row, with `✓` after the dashes.
 - `Enter` on any row of the header block closes every hunk of that chunk, in all its files, when any of them is open,
@@ -248,15 +248,15 @@ Every hunk that is a stop gets a header block directly above its `@@` line while
 
 ## Findings in the diff
 
-Each AI review finding that is anchored to a diff line shows as read-only rows directly under that line:
+Each assistant finding that is anchored to a diff line shows as read-only rows directly under that line:
 
 ```
-▲ AI review flagged · bug · Greeting drops the name
+▲ high priority · bug · Greeting drops the name
   A caller passing a name still sees the fixed greeting.
 ```
 
-- The first row names the level and the source: `▲ AI review flagged · <category> · <title>` (attention), `△ AI
-  review: worth a look · <category> · <title>` (review), `✓ AI review checked · <title>` (checked). The glyph is
+- The first row names the level: `▲ high priority · <category> · <title>` (attention), `△ worth a look · <category> ·
+  <title>` (review), `✓ looks handled · <title>` (checked). The glyph is
   coloured like the chunk header counts (red, orange, dim); the wording carries the level, so colour is never the only
   signal.
 - Up to three rows follow, indented two spaces: the failure scenario, or the body when there is none, ending in `…` if
@@ -293,12 +293,12 @@ After you export your comments, the agent fixes them and you review again. Ask t
 again: the skill compares the new diff with the one it assessed last time, hunk by hunk and by content, and writes
 round 2 to the same path.
 
-- Chunks whose hunks did not change carry over with their risk and findings, at their new line numbers. tuicr keeps
+- Chunks whose hunks did not change carry over with their priority and findings, at their new line numbers. tuicr keeps
   your reviewed marks on unchanged hunks by itself (they are keyed by content), so approved chunks stay approved.
-- Changed and new hunks get a new AI review that looks only at them, with the previous assessment of their chunks and
+- Changed and new hunks get a new assistant run that looks only at them, with the previous assessment of their chunks and
   the old and new text of each changed hunk. Until it finishes, they are listed under "Not in any chunk".
 - The agent's replies to your numbered comments (for example `#3: added the missing test`) are the claims of the
-  round. The AI review checks each reply against the change; a contradicted reply is flagged like any contradicted
+  round. The assistant checks each reply against the change; a contradicted reply is flagged like any contradicted
   claim.
 
 From round 2 on, tuicr shows `round 2 · 2 changed · 1 new · 3 unchanged` under the Overview title, `changed` or `new`
@@ -321,11 +321,11 @@ One UTF-8 JSON object. Unknown fields are ignored.
 | `task` | no | The request the change was made for |
 | `summary` | no | At most three sentences |
 | `walkthrough` | no | Longer plain-text explanation |
-| `claims`, `touches`, `checks`, `judge_limits` | no | The author's claims, sensitive areas touched, check results, what the judge did not check |
+| `claims`, `touches`, `checks`, `judge_limits` | no | The author's claims, sensitive areas touched, check results, what the judge did not look at (shown as "The assistant did not look at") |
 | `chunks` | yes (may be empty) | The tour, in order |
 | `chunks[].id`, `title` | yes | Unique id; one-line title |
 | `chunks[].rationale` | no | Why the chunk matters |
-| `chunks[].risk` | no | `level` (`high`, `medium`, `low`), `source` (`judge`, `author`, `heuristic`, `human`), `reasons` |
+| `chunks[].risk` | no | Shown as the chunk's priority. `level` (`high`, `medium`, `low`), `source` (`judge`, `author`, `heuristic`, `human`), `reasons` |
 | `chunks[].delta` | no | From round 2: `unchanged`, `changed` or `new` since the previous round |
 | `chunks[].ranges` | yes (at least one) | `file`, optional `side` (`new` default, or `old`), `start`, `end`, `anchor_text`; no `start`/`end` means the whole file |
 | `files` | no | Per-file `path`, `examined`, `facts`, `risk` |
@@ -357,10 +357,10 @@ range is stale.
 
 - **It never hides code.** Assisted review changes order and emphasis, never visibility. Changes no chunk covers are
   kept and form an explicit last stop, "Not in any chunk". `:assisted off` returns the plain diff.
-- **Unknown risk shows `?`.** A missing risk is not low risk; tuicr never fills it in.
-- **Reasons and sources travel with levels.** Each level says who gave it (`AI review`, `author`, `heuristic`, `you`;
+- **Unknown priority shows `?`.** A missing priority is not low priority; tuicr never fills it in.
+- **Reasons and sources travel with levels.** Each level says who gave it (`assistant`, `author`, `heuristic`, `you`;
   the file format spells the first `judge`).
-- **AI review text is a model's opinion, not a verdict.** Findings say a reviewer flagged something or checked it;
-  they never mean the code is safe, verified, or approved. Only you decide, and AI review output reaches your export
+- **The assistant's text is a pointer, not a verdict.** Findings say where to look or that a concern looks handled;
+  they never mean the code is safe, verified, or approved. Only you decide, and the assistant's output reaches your export
   only if you turn it into your own comment.
 - **Stale is visible.** Items that no longer match the diff are reported as unanchored, never dropped silently.

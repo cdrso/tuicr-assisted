@@ -26,6 +26,7 @@ DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 RISK_LETTER = {"high": "H", "medium": "M", "low": "L"}
 FINDING_GLYPH = {"attention": "▲", "review": "△", "checked": "✓"}
+FINDING_WORDS = {"attention": "high priority", "review": "worth a look", "checked": "looks handled"}
 MAX_CHUNKS, MAX_FINDINGS, MAX_TEXT = 200, 500, 64 * 1024
 
 
@@ -773,7 +774,7 @@ def letter(o):
     return RISK_LETTER.get(lv, "?")
 
 
-SRC_LABEL = {"judge": "AI review", "author": "author", "heuristic": "heuristic", "human": "you"}
+SRC_LABEL = {"judge": "assistant", "author": "author", "heuristic": "heuristic", "human": "you"}
 
 
 def src(x):
@@ -789,10 +790,11 @@ def loc(file, side, a, b=None):
 def cmd_show(args):
     with open(args.file, encoding="utf-8") as fh:
         g = json.load(fh)
-    L = ["Assisted review · model opinions, not verdicts (AI review output is a model's opinion; you decide)"]
+    L = ["Assisted review · pointers, not verdicts (the assistant points at what to read; you decide)"]
     p = g.get("producer")
     if isinstance(p, dict):
-        L.append("Produced by " + " · ".join(src(str(p[k])) if k == "name" else str(p[k]) for k in ("name", "model", "created_at") if p.get(k)))
+        model = str(p["model"]).strip() if p.get("model") else ""
+        L.append("Prepared by " + " · ".join([model or "unknown model"] + ([str(p["created_at"])] if p.get("created_at") else [])))
     for label, key in (("Task", "task"), ("Summary", "summary")):
         if g.get(key):
             L += ["", f"{label}: {g[key]}"]
@@ -803,14 +805,14 @@ def cmd_show(args):
         for c in g["checks"]:
             L.append(f"  [{c.get('result', '?')}] {c.get('name', '')}" + (f" - {c['detail']}" if c.get("detail") else ""))
     if g.get("judge_limits"):
-        L += ["", "Not checked by the AI review:"] + [f"  - {x}" for x in g["judge_limits"]]
+        L += ["", "The assistant did not look at:"] + [f"  - {x}" for x in g["judge_limits"]]
     if g.get("walkthrough"):
         L += ["", f"Walkthrough ({src(g.get('walkthrough_source', 'source unknown'))}):"]
         L += ["  " + x for x in g["walkthrough"].split("\n")]
     L += ["", "Tour"]
     for c in g.get("chunks", []):
         risk = c.get("risk")
-        r = f"risk {letter(risk)}" + (f" ({src(risk['source'])})" if isinstance(risk, dict) and risk.get("source") else "")
+        r = f"priority {letter(risk)}" + (f" ({src(risk['source'])})" if isinstance(risk, dict) and risk.get("source") else "")
         L.append(f"{c.get('id', '?')} · {c.get('title', '')} · {r}")
         reasons = risk.get("reasons") if isinstance(risk, dict) else None
         if isinstance(risk, dict):
@@ -826,19 +828,18 @@ def cmd_show(args):
         if c.get("prompt_ref"):
             L.append(f"    task link: {c['prompt_ref']}")
     if g.get("findings"):
-        L += ["", "Findings (model opinions, not verdicts)"]
+        L += ["", "Findings (pointers, not verdicts)"]
         for f in g["findings"]:
             sp = span(f, "line", "end_line")
             at = " " + loc(f["file"], f.get("side"), *(sp if sp and sp[0] != sp[1] else (sp[0],))) if f.get("file") and sp else (
                 f" {f['file']}" if f.get("file") else "")
-            L.append(f"{FINDING_GLYPH.get(f.get('level'), '?')} {f.get('id', '?')}{at} {f.get('title', '')}")
+            L.append(f"{FINDING_GLYPH.get(f.get('level'), '?')} {FINDING_WORDS.get(f.get('level'), '?')} · {f.get('id', '?')}{at} {f.get('title', '')}")
             if f.get("failure_scenario"):
                 L.append(f"    failure scenario: {f['failure_scenario']}")
             if f.get("body"):
                 L.append(f"    {f['body']}")
-            meta = [x for x in (src(f.get("source")) if f.get("source") else None, f.get("category")) if x]
-            if meta:
-                L.append("    (" + ", ".join(meta) + ")")
+            if f.get("category"):
+                L.append(f"    ({f['category']})")
     print("\n".join(L))
     return 0
 

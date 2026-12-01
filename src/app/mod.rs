@@ -346,7 +346,7 @@ pub enum AnnotatedLine {
         hunk_idx: usize,
         row: usize,
     },
-    /// One row of an AI review finding block under the diff line it points at (`GuideFindingRow`). // guide:
+    /// One row of an assistant finding block under the diff line it points at (`GuideFindingRow`). // guide:
     GuideFinding {
         file_idx: usize,
         finding_pos: usize,

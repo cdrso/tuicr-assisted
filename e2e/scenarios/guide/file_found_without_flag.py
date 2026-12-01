@@ -27,6 +27,6 @@ def main(s: Scenario) -> None:
     tmp.write_text(json.dumps({"assisted_version": 1, "chunks": [README]}))
     os.replace(tmp, path)
     tui.wait_for("assisted · not in a chunk · 0/2 approved", 15)  # C1 and the implicit chunk
-    tui.wait_for("model opinions")  # the Overview opens on the first load
+    tui.wait_for("pointers, not verdicts")  # the Overview opens on the first load
     tui.cmd("assisted path").wait_for(f"tuicr-assisted/since/{head}.json")
     tui.quit()

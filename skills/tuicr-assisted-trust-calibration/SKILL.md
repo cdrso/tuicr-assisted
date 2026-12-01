@@ -1,20 +1,20 @@
 ---
 name: tuicr-assisted-trust-calibration
-description: Build an assisted-review file (ordered chunks, risk with reasons, overview, independent AI-review findings) for a code change and show it in tuicr. Use when the user asks for an assisted review, a trust-calibrated review, a review guide, or this skill by name, for uncommitted changes, a commit range, a commit or a GitHub pull request, typically right after an agent finished a change, or to refresh it after the agent addressed review comments.
+description: Build an assisted-review file (ordered chunks, priority with reasons, overview, independent assistant findings) for a code change and show it in tuicr. Use when the user asks for an assisted review, a trust-calibrated review, a review guide, or this skill by name, for uncommitted changes, a commit range, a commit or a GitHub pull request, typically right after an agent finished a change, or to refresh it after the agent addressed review comments.
 ---
 
 # tuicr-assisted-trust-calibration
 
 Produces an assisted-review JSON file (format: `docs/ASSISTED-REVIEW.md`) that tells a human reviewer where to look
-first and why. An independent AI review (the judge, run in a fresh context) assesses the diff; you never review it
-yourself. Judge output is a model's opinion, not a verdict.
+first and why. An independent assistant (the judge, run in a fresh context) maps the diff; you never review it
+yourself. Judge output is a pointer, not a verdict.
 
 Works with any coding agent that can run shell commands (Claude Code, Codex, OpenCode, others). Where a step depends
 on what your agent can do, it states the requirement rather than a tool name.
 
 The file is written to a fixed location inside the repository's git directory, derived from the change under review
 (step 3). tuicr computes the same location for the same change and loads the file by itself, so nobody passes paths
-around. tuicr is opened before the AI review finishes; it shows the author notes and an "AI review running" marker
+around. tuicr is opened before the assistant finishes; it shows the author notes and a "preparing" marker
 until the final file replaces the pending one.
 
 ## Rules
@@ -64,7 +64,7 @@ until the final file replaces the pending one.
    for `-w`, `root` when there is none), `<git dir>/tuicr-assisted/pr/<host>/<owner>/<repo>/<N>.json` for a pull request.
    A file already at `LOC` from an earlier run of the same change is replaced by the next steps. If it has
    `"status": "pending"` and is older than 30 minutes, an earlier run was interrupted and left it behind (tuicr
-   would show "AI review running" for it indefinitely): treat it as leftover, it is overwritten by the normal flow,
+   would show "preparing" for it indefinitely): treat it as leftover, it is overwritten by the normal flow,
    and tell the user once that the earlier run did not finish. If one exists and the
    user asked for the assisted review again after the agent fixed review comments, this is a re-review round: see
    "Round 2 and later" below, which changes steps 5 to 9.
@@ -78,7 +78,7 @@ until the final file replaces the pending one.
      claims that are true as far as you know; the judge will test them.
    Do not describe risk, and do not rate your own work.
 
-5. **Write the pending file and open tuicr now.** The AI review takes minutes; the reviewer can start reading
+5. **Write the pending file and open tuicr now.** The assistant takes minutes; the reviewer can start reading
    the change meanwhile.
    ```bash
    python3 -I "$ASSISTED_PY" pending --out "$LOC" [--notes "$TMP/author.json"]
@@ -98,7 +98,7 @@ until the final file replaces the pending one.
    - `$TUICR` set, no tmux: print the command for the user to run: `cd R && $TUICR <tuicr args>`.
    - `$TUICR` empty: tuicr cannot show the file yet; carry on and use the text view at the end (step 9).
    No path is passed: tuicr finds the file at `LOC` itself and reloads it when it changes. Tell the user once, now:
-   the file is at `LOC`, tuicr picks it up, the Overview panel opens first, and the AI review is still running.
+   the file is at `LOC`, tuicr picks it up, the Overview panel opens first, and the assistant is still preparing it.
    Add the keys: `>` walks the tour, `a` approves a chunk, `f` jumps to the next finding, `;o` reopens the panel,
    `:wq` saves and exports their comments.
    If you stop before the final write (step 9) for any reason, delete `LOC` (it is only the pending file) and say

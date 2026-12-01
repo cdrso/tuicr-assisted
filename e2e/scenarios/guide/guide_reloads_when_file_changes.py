@@ -42,5 +42,5 @@ def main(s: Scenario) -> None:
     tui.expect("not in a chunk · 0/3 approved")
     replace(path, assisted([README]))
     tui.wait_for("not in a chunk · 0/2 approved", 15)
-    tui.keys("Escape").wait_gone("model opinions")  # the Overview panel opens on load (T7)
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")  # the Overview panel opens on load (T7)
     tui.quit()

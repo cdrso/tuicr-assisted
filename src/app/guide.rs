@@ -220,15 +220,17 @@ impl App {
             Some(Delta::New) if round >= 2 => format!(" \u{b7} new in round {round}"),
             _ => String::new(),
         };
-        // Truncate the title first; when even that is not enough, shed the round suffix, then the risk wording
+        // Truncate the title first; when even that is not enough, shed the round suffix, then the priority wording
         // (never counts or stop index).
         let mut tails = Vec::new();
         if !sfx.is_empty() {
-            tails.push(format!(" \u{b7} risk {letter}{source}{counts}{stop}{sfx}"));
+            tails.push(format!(
+                " \u{b7} priority {letter}{source}{counts}{stop}{sfx}"
+            ));
         }
         tails.extend([
-            format!(" \u{b7} risk {letter}{source}{counts}{stop}"),
-            format!(" \u{b7} risk {letter}{counts}{stop}"),
+            format!(" \u{b7} priority {letter}{source}{counts}{stop}"),
+            format!(" \u{b7} priority {letter}{counts}{stop}"),
             format!("{counts}{stop}"),
             format!("{counts} \u{b7} {}/{}", stop_pos + 1, chunk.stops.len()),
             format!(" \u{b7} {}/{}", stop_pos + 1, chunk.stops.len()),
@@ -399,7 +401,7 @@ impl App {
         finding_pos: usize,
         width: usize,
     ) -> Vec<GuideFindingRow> {
-        use crate::guide::model::{FindingLevel, FindingStatus, Source};
+        use crate::guide::model::{FindingLevel, FindingStatus};
         if !self.guide_findings_shown() {
             return Vec::new();
         }
@@ -415,7 +417,6 @@ impl App {
             return Vec::new();
         };
         let avail = if width == 0 { 80 } else { width }.saturating_sub(2).max(1);
-        let label = source_label(&finding.source.unwrap_or(Source::Judge));
         let squash = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
         let title = squash(&finding.title);
         let category = format!("{:?}", finding.category).to_lowercase();
@@ -435,12 +436,12 @@ impl App {
         } else {
             match finding.level {
                 FindingLevel::Attention => {
-                    format!("{glyph} {label} flagged \u{b7} {category} \u{b7} {title}")
+                    format!("{glyph} high priority \u{b7} {category} \u{b7} {title}")
                 }
                 FindingLevel::Review => {
-                    format!("{glyph} {label}: worth a look \u{b7} {category} \u{b7} {title}")
+                    format!("{glyph} worth a look \u{b7} {category} \u{b7} {title}")
                 }
-                FindingLevel::Checked => format!("{glyph} {label} checked \u{b7} {title}"),
+                FindingLevel::Checked => format!("{glyph} looks handled \u{b7} {title}"),
             }
         };
         let mut rows = vec![GuideFindingRow {
@@ -588,7 +589,7 @@ impl App {
                             .as_ref()
                             .map_or(0, |l| l.guide.chunks.len());
                         self.set_message(format!(
-                            "assisted review: AI review finished \u{b7} {n} chunk{}",
+                            "assisted review: ready \u{b7} {n} chunk{}",
                             if n == 1 { "" } else { "s" }
                         ));
                     } else {
@@ -723,7 +724,7 @@ impl App {
         })
     }
 
-    /// Header segment while the producer is working: `assisted · AI review running (3 min)`.
+    /// Header segment while the producer is working: `assisted · preparing (3 min)`.
     pub(crate) fn guide_pending_status(&self, now: chrono::DateTime<chrono::Utc>) -> String {
         match self.guide_started_at() {
             Some(start) => {
@@ -733,20 +734,20 @@ impl App {
                 } else {
                     format!("{minutes} min")
                 };
-                format!("assisted \u{b7} AI review running ({age})")
+                format!("assisted \u{b7} preparing ({age})")
             }
-            None => "assisted \u{b7} AI review running".to_string(),
+            None => "assisted \u{b7} preparing".to_string(),
         }
     }
 
-    /// `AI review running · started HH:MM` for the Overview, in the system time zone like the title's time.
+    /// `preparing · started HH:MM` for the Overview, in the system time zone like the title's time.
     fn guide_pending_row(&self) -> String {
         match self.guide_started_at() {
             Some(start) => format!(
-                "AI review running \u{b7} started {}",
+                "preparing \u{b7} started {}",
                 start.with_timezone(&chrono::Local).format("%H:%M")
             ),
-            None => "AI review running".to_string(),
+            None => "preparing".to_string(),
         }
     }
 
@@ -1700,11 +1701,11 @@ const HELP_COPY: &[HelpLine] = &[
     ),
     HelpLine::Heading("The approach"),
     HelpLine::Para(
-        "Assisted review goes from the whole change down to single lines. First an overview: what the change is for, what it touches, and what the AI review did not check. Then the change split into chunks, each with a risk rating and the reasons for it, so you can decide where to spend time before you read any code. Then the code itself, chunk by chunk, with the AI review's findings under the lines they refer to. Ratings and findings are a second model's opinion, not a verdict: they tell you where to look first, never what to conclude. Every hunk stays on the tour, including the ones no chunk covers.",
+        "Assisted review goes from the whole change down to single lines. First an overview: what the change is for, what it touches, and what the assistant did not look at. Then the change split into chunks, each with a priority and the reasons for it, so you can decide where to spend time before you read any code. Then the code itself, chunk by chunk, with the assistant's findings under the lines they refer to. Priorities and findings are the assistant's pointers, not verdicts: they tell you where to look first, never what to conclude. Every hunk stays on the tour, including the ones no chunk covers.",
     ),
     HelpLine::Heading("Where it comes from"),
     HelpLine::Para(
-        "tuicr only displays the assisted-review file; it never runs a model. A coding agent writes the file with the tuicr-assisted-trust-calibration skill, and any other tool can write the format (docs/ASSISTED-REVIEW.md). The agent that made the change may add the task, a summary, a walkthrough and claims about its work. A separate AI review, which never saw that conversation, splits the diff into chunks, rates each chunk's risk with reasons, lists findings and checks the claims.",
+        "tuicr only displays the assisted-review file; it never runs a model. A coding agent writes the file with the tuicr-assisted-trust-calibration skill, and any other tool can write the format (docs/ASSISTED-REVIEW.md). The agent that made the change may add the task, a summary, a walkthrough and claims about its work. A separate assistant, a second model run that never saw that conversation, splits the diff into chunks, gives each chunk a review priority with reasons, points at lines worth a look and checks the claims.",
     ),
     HelpLine::Heading("Terms"),
     HelpLine::Row(
@@ -1728,8 +1729,8 @@ const HELP_COPY: &[HelpLine] = &[
         13,
     ),
     HelpLine::Row(
-        "AI review",
-        "a second model that reviews the change without seeing how it was made.",
+        "Assistant",
+        "a second model run that maps the change without seeing how it was made; it points, you judge.",
         13,
     ),
     HelpLine::Row("Author", "the agent that made the change.", 13),
@@ -1740,28 +1741,33 @@ const HELP_COPY: &[HelpLine] = &[
     ),
     HelpLine::Heading("Reading it"),
     HelpLine::Row(
-        "Risk",
-        "H high (red) \u{b7} M medium (orange) \u{b7} L low (yellow) \u{b7} ? not assessed",
+        "Priority",
+        "H read closely \u{b7} M careful read \u{b7} L quick check \u{b7} ? not assessed",
+        13,
+    ),
+    HelpLine::Row(
+        "",
+        "the assistant's estimate of risk: how likely a part is to be wrong and how much that matters.",
         13,
     ),
     HelpLine::Row("", "? does not mean low, and L does not mean safe.", 13),
     HelpLine::Row(
         "Findings",
-        "\u{25b2} likely a problem \u{b7} \u{25b3} worth a look \u{b7} \u{2713} checked",
+        "\u{25b2} high priority \u{b7} \u{25b3} worth a look \u{b7} \u{2713} looks handled",
         13,
     ),
     HelpLine::Row(
         "Claims",
-        "the author's account of the change; the AI review tests each one.",
+        "the author's account of the change; the assistant tests each one.",
         13,
     ),
     HelpLine::Row(
-        "Not checked",
-        "files the AI review did not examine; read them yourself.",
+        "Not looked at",
+        "files the assistant did not examine; read them yourself.",
         13,
     ),
     HelpLine::Para(
-        "Risk and findings are a model's opinion, not a verdict. Only your own comments are exported.",
+        "Priorities and findings are pointers, not verdicts. Only your own comments are exported.",
     ),
     HelpLine::Heading("Workflow"),
     HelpLine::Para(
@@ -1825,7 +1831,7 @@ fn wrap_block(
 pub(crate) fn source_label(source: &crate::guide::model::Source) -> &'static str {
     use crate::guide::model::Source;
     match source {
-        Source::Judge => "AI review",
+        Source::Judge => "assistant",
         Source::Author => "author",
         Source::Heuristic => "heuristic",
         Source::Human => "you",
@@ -2126,13 +2132,13 @@ impl App {
         let producer = loaded.guide.producer.as_ref();
         let mut left = if self.guide_pending() {
             // The pending file names no model yet.
-            " Overview \u{b7} AI review running".to_string()
+            " Overview \u{b7} preparing".to_string()
         } else {
             let model = producer
                 .and_then(|p| p.model.as_deref())
                 .filter(|m| !m.trim().is_empty())
                 .unwrap_or("unknown model");
-            let mut left = format!(" Overview \u{b7} AI review by {model}");
+            let mut left = format!(" Overview \u{b7} prepared by {model}");
             if let Some(created) = producer.and_then(|p| p.created_at.as_deref()) {
                 // HH:MM of `created_at` in the system time zone; text that is not a timestamp with an offset
                 // falls back to the clock time written in it (the text after the `T`).
@@ -2154,7 +2160,7 @@ impl App {
             }
             left
         };
-        left.push_str(" \u{b7} model opinions, not verdicts ");
+        left.push_str(" \u{b7} pointers, not verdicts ");
         let (approved, total) = self.guide_approved_counts();
         let right = format!(" {approved}/{total} approved ");
         if left.width() + right.width() <= width {
@@ -2277,7 +2283,7 @@ impl App {
         }
         if !g.judge_limits.is_empty() {
             for text in wrap_block(
-                "Not checked by the AI review: ",
+                "The assistant did not look at: ",
                 2,
                 &g.judge_limits.join(" \u{b7} "),
                 w,
@@ -2360,7 +2366,7 @@ impl App {
                 )
             };
             rows.push(PanelRow {
-                text: compose("  Tour".to_string(), "risk", "hunks", "findings"),
+                text: compose("  Tour".to_string(), "priority", "hunks", "findings"),
                 target: None,
             });
             for (pos, t) in tour.iter().enumerate() {

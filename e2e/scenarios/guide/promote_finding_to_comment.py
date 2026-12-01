@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# `p` copies the AI review finding at the cursor into the reviewer's own comment: the normal comment editor opens
+# `p` copies the assistant finding at the cursor into the reviewer's own comment: the normal comment editor opens
 # pre-filled with the finding, saving makes an ordinary user comment, and only that comment reaches the saved
 # session and the export (findings never do on their own).
 import json
@@ -42,7 +42,7 @@ def main(s: Scenario) -> None:
     os.replace(tmp, path)
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
     tui.wait_for("assisted · not in a chunk")
-    tui.keys("Escape").wait_gone("model opinions")
+    tui.wait_for("pointers, not verdicts").keys("Escape").wait_gone("pointers, not verdicts")
     tui.keys("f").wait_for(r"▶ +2 .*println!")
     tui.keys("p").wait_for("^ COMMENT ")
     tui.wait_for(f"{TITLE} — {SCENARIO}")  # the editor is pre-filled with the finding

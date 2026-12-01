@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# An AI review finding shows as read-only rows directly under the diff line it points at; `:assisted findings`
+# An assistant finding shows as read-only rows directly under the diff line it points at; `:assisted findings`
 # hides and shows them, and `f` moves the cursor to the finding's line.
 import json
 import os
@@ -42,14 +42,14 @@ def main(s: Scenario) -> None:
     write_assisted(path, [C1], [F1])
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
     tui.wait_for("assisted · not in a chunk")
-    tui.keys("Escape").wait_gone("model opinions")
+    tui.keys("Escape").wait_gone("pointers, not verdicts")
     tui.keys(">").wait_for("assisted C1 1/1")  # src/main.rs is below the fold until the tour reaches it
-    tui.wait_for("▲ AI review flagged")
+    tui.wait_for("▲ high priority")
     tui.wait_for("bug · Greeting drops the name")
     tui.type(":assisted findings").keys("Enter")
-    tui.wait_gone("AI review flagged")
+    tui.wait_gone("high priority")
     tui.type(":assisted findings").keys("Enter")
-    tui.wait_for("▲ AI review flagged")
+    tui.wait_for("▲ high priority")
     tui.keys("f")
     tui.wait_for(r"▶ +2 .*println!")
     tui.quit()

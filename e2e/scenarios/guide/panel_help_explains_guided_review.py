@@ -25,11 +25,11 @@ def main(s: Scenario) -> None:
     tmp.write_text(json.dumps({"assisted_version": 1, "task": "Greet the world", "chunks": [chunk]}))
     os.replace(tmp, path)
     tui = s.open("-r", "HEAD~2..HEAD", "--assisted", str(path))
-    tui.wait_for("model opinions, not verdicts")  # the panel opens on load
+    tui.wait_for("pointers, not verdicts")  # the panel opens on load
     tui.wait_for(r"How does this work\?")
     tui.keys("?")
     tui.wait_for("Trust-Calibrated Code Review")
-    tui.keys("Escape").wait_gone("model opinions")
+    tui.keys("Escape").wait_gone("pointers, not verdicts")
     tui.type(":assisted help").keys("Enter")
     tui.wait_for("Trust-Calibrated Code Review")
     tui.wait_for("Trust calibration")

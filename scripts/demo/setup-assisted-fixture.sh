@@ -66,7 +66,7 @@ unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 sync_tree "${SRC}/repo-change"
 
 # Round 1 starts as a pending file: the agent's own task, summary and claims,
-# written before the AI review has produced chunks and findings.
+# written before the assistant has produced chunks and findings.
 location="$(python3 -I "${ROOT_DIR}/skills/tuicr-assisted-trust-calibration/assisted.py" \
   location --repo "$repo_dir" -w)"
 mkdir -p "$(dirname "$location")"

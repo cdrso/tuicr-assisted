@@ -5,7 +5,7 @@ Intended to run under asciinema (see record-assisted-demo.sh). The fixture repos
 comes from setup-assisted-fixture.sh: the agent's change is uncommitted and a pending
 assisted-review file is in place. The story, with no model calls:
 
-  1. tuicr-assisted -w opens on the pending file (task, summary, claims, "AI review running").
+  1. tuicr-assisted -w opens on the pending file (task, summary, claims, "preparing").
   2. The finished round 1 file is swapped in (atomic rename); the tour appears.
   3. Enter on the high-risk chunk, p copies a finding into a comment, a approves.
   4. :q!, then the agent's fix is applied, round 2 is written, tuicr-assisted -w again:
@@ -149,14 +149,14 @@ def main() -> int:
     shell_line(capture, "tuicr-assisted -w", args.typing_delay)
     child = start_tuicr(args, env, capture)
     try:
-        expect(child, "AI review running", capture)
+        expect(child, "preparing", capture)
         sleep_and_drain(child, 1.0)
         send_keys(child, "j", 0.5)
         send_keys(child, "\r", 0.5)  # expand the three claims
         sleep_and_drain(child, 2.2)
 
         replace_atomically(assisted / "round1.json", target)
-        expect(child, "AI review finished", capture)
+        expect(child, "ready · ", capture)
         sleep_and_drain(child, 2.8)
 
         goto_first_chunk(child, step)  # Enter on C1, the high-risk chunk
