@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Producer tooling for tuicr assisted-review files (format: docs/ASSISTED-REVIEW.md): facts, numbered-diff, location,
-pending, check, show, merge, worktree.
+pending, check, show, merge, worktree, round-start.
 
 Python stdlib only; run as `python3 -I skills/tuicr-assisted-trust-calibration/assisted.py <command>`. Git only. Paths and
 statuses come from `git diff --name-status -z -M`; patch text is used only for hunk line numbers (AGENTS.md invariant 1).
@@ -9,9 +9,12 @@ statuses come from `git diff --name-status -z -M`; patch text is used only for h
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -158,7 +161,7 @@ class Target:
             r = Resolved([mb, info["head"]], mb, mb, info["head"])
         elif self.worktree:
             if run_git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").returncode == 0:
-                r = Resolved(["HEAD"], "HEAD", "HEAD")
+                r = Resolved(["HEAD"], "HEAD", rev_sha(repo, "HEAD"))
             else:  # unborn HEAD: everything is new
                 r = Resolved([empty_tree(repo)], None, "root")
         elif "..." in self.spec:
@@ -183,6 +186,13 @@ class Target:
             raise Fail("empty revision")
         self.cache[repo] = r
         return r
+
+
+def target_base(repo, target):
+    """Full SHA of the old side of the review (`root` when there is none): what a later run compares to see
+    whether the base moved. For uncommitted changes it is the SHA HEAD resolves to, as in the location key."""
+    r = target.resolve(repo)
+    return rev_sha(repo, r.base_ref, "base") if r.base_ref else "root"
 
 
 @dataclass
@@ -512,8 +522,8 @@ class Validator:
         if "producer" in o and self.obj(o["producer"], "producer", {"name", "model", "created_at", "duration_s"}):
             for k in ("name", "model", "created_at"):
                 self.typed(o["producer"], k, "producer", str, "a string")
-        if "target" in o and self.obj(o["target"], "target", {"vcs", "scope"}):
-            for k in ("vcs", "scope"):
+        if "target" in o and self.obj(o["target"], "target", {"vcs", "scope", "base"}):
+            for k in ("vcs", "scope", "base"):
                 self.typed(o["target"], k, "target", str, "a string")
         self.checks(o)
         self.chunks(o)
@@ -606,9 +616,11 @@ class Validator:
         for i, f in enumerate(fs):
             w = f"findings[{i}]"
             f = self.obj(f, w, {"id", "level", "category", "title", "body", "failure_scenario", "file", "side", "line",
-                                "end_line", "anchor_text", "chunk", "source", "status"}, ("id", "level", "title", "file", "line"))
+                                "end_line", "anchor_text", "chunk", "source", "status"}, ("id", "level", "title", "file"))
             if f is None:
                 continue
+            if "line" not in f and f.get("status") != "resolved":  # resolved findings may be history without a place
+                self.r.err(f"{w}.line", "required")
             for k in ("id", "title", "body", "failure_scenario", "file", "anchor_text"):
                 self.typed(f, k, w, str, "a string")
             self.typed(f, "level", w, str, "a string", FLEVELS)
@@ -661,7 +673,12 @@ def anchor_item(item, where, files, rep, fix, kind):
     sp = span(item, "start", "end") if kind == "range" else span(item, "line", "end_line")
     label = f"{path}" + (f" {side} {sp[0]}-{sp[1]}" if sp else "")
 
+    history = kind == "finding" and item.get("status") == "resolved"  # a resolved finding may point at code that is gone
+
     def bad(msg):
+        if history:
+            rep.warn(where, f"{msg}: {label}")
+            return
         rep.err(where, f"{msg}: {label}")
         rep.unanchored.append({"where": where, "message": f"{msg}: {label}"})
 
@@ -678,7 +695,7 @@ def anchor_item(item, where, files, rep, fix, kind):
     if isinstance(anchor, str) and sp[0] in shown and shown[sp[0]].strip() != anchor.strip():
         bad("text changed (stale)")
         return None
-    if fix is not None and "anchor_text" not in item and sp[0] in shown:
+    if fix is not None and not history and "anchor_text" not in item and sp[0] in shown:
         item["anchor_text"] = shown[sp[0]]
         fix.append(where)
     return f
@@ -847,7 +864,11 @@ def fact_strings(f):
 def cmd_merge(args):
     judge, facts_ = load_json(args.judge, "judge output"), load_json(args.facts, "facts")
     author = load_json(args.author, "author notes") if args.author else {}
+    if args.round:
+        return merge_round(args, judge, facts_, author)
     g = {"assisted_version": 1, "target": {"vcs": "git", "scope": args.scope}}
+    if args.repo and has_target(args):
+        g["target"]["base"] = target_base(args.repo, target_from(args))
     for k in ("task", "summary", "claims"):
         if k in author:
             g[k] = author[k]
@@ -877,6 +898,460 @@ def cmd_merge(args):
         atomic_write(args.diff_out, plain_diff(load_diff(args.repo, target_from(args))))
     atomic_write(args.output, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
     print(f"merged: {len(g.get('chunks', []))} chunks, {len(g.get('findings', []))} findings, {len(g['files'])} files")
+    return 0
+
+
+# ---- rounds ------------------------------------------------------------------------------------------------------
+def hunk_key(path, h):
+    """Content key of a hunk: path and rows, never line numbers (the notion tuicr's review marks use)."""
+    body = [(r[3], r[4]) for r in h.rows if r[0] == "line"]
+    return hashlib.sha1(json.dumps([path, body]).encode()).hexdigest()
+
+
+def hunk_first(h, side):
+    return next((n for n, _ in h.lines(side)), None)
+
+
+def hunk_text(h):
+    return "\n".join([h.header] + [r[1] if r[0] == "raw" else r[3] + r[4] for r in h.rows]) + "\n"
+
+
+def hunk_range(h):
+    """(side, first, last) changed line of a hunk, as judge.md aligns chunk ranges: new side, old side for pure removals."""
+    for side, mark, i in (("new", "+", 2), ("old", "-", 1)):
+        ns = [r[i] for r in h.rows if r[0] == "line" and r[3] == mark]
+        if ns:
+            return side, min(ns), max(ns)
+    ns = [n for n, _ in h.lines("new")]
+    return "new", min(ns, default=1), max(ns, default=1)
+
+
+def header_path(headers):
+    """Display path of a file section of a saved diff. Only used on our own `.diff`; unquoted names only."""
+    for l in headers:
+        if l.startswith("rename to "):
+            return l[10:]
+    s = headers[0][len("diff --git "):]
+    n = (len(s) - 5) // 2
+    if n > 0 and s == f"a/{s[2:2 + n]} b/{s[2:2 + n]}":
+        return s[2:2 + n]
+    plus = next((l[4:] for l in headers if l.startswith("+++ ")), None)
+    minus = next((l[4:] for l in headers if l.startswith("--- ")), None)
+    p = plus if plus and plus != "/dev/null" else minus
+    return p[2:].rstrip("\t") if p and p[:2] in ("a/", "b/") else None
+
+
+def parse_saved_diff(text):
+    files = {}
+    for headers, hunks in parse_patch(text):
+        path = header_path(headers)
+        if path:
+            files[path] = DFile(path, "", None, headers, hunks)
+    return files
+
+
+def hunkless_same(p, f):
+    """A file without hunks (binary, mode change, pure rename) is unchanged when its headers are, unless they cannot show it."""
+    blind = any(l.startswith(("Binary files", "GIT binary patch")) for l in f.headers) and not any(l.startswith("index ") for l in f.headers)
+    return not p.hunks and not f.hunks and p.headers == f.headers and not blind
+
+
+def classify(prev, cur):
+    """Compare current hunks with the previous diff by content. -> (kinds, match, pmatch):
+    kinds[(path, i)] = unchanged|changed|new; match[(path, i)] = previous hunk index; pmatch is the inverse."""
+    kinds, match, pmatch = {}, {}, {}
+    for f in cur:
+        p = prev.get(f.path)
+        avail = {}
+        for pi, h in enumerate(p.hunks if p else []):
+            avail.setdefault(hunk_key(f.path, h), []).append(pi)
+        for i, h in enumerate(f.hunks):
+            q = avail.get(hunk_key(f.path, h))
+            if q:
+                pi = q.pop(0)
+                kinds[(f.path, i)], match[(f.path, i)], pmatch[(f.path, pi)] = "unchanged", pi, i
+            else:
+                kinds[(f.path, i)] = "changed" if p and p.hunks else "new"
+    return kinds, match, pmatch
+
+
+def side_of(item):
+    return item.get("side") if item.get("side") in SIDES else "new"
+
+
+def shift_of(p, pi, f, ci, side):
+    a, b = hunk_first(p.hunks[pi], side), hunk_first(f.hunks[ci], side)
+    return b - a if a is not None and b is not None else 0
+
+
+def carry_chunk(c, prev, cur_by, pmatch):
+    """The chunk moved to the current line numbers when everything it covers is unchanged, else None.
+    -> (chunk, covered) with covered = {(path, current hunk index)}."""
+    if not isinstance(c.get("ranges"), list) or not c["ranges"]:
+        return None
+    out, covered = dict(c), set()
+    out["ranges"] = []
+    for rg in c["ranges"]:
+        if not usable_range(rg):
+            return None
+        p, f = prev.get(rg["file"]), cur_by.get(rg["file"])
+        if p is None or f is None:
+            return None
+        new = dict(rg)
+        sp = span(rg, "start", "end")
+        if sp is None:
+            if p.hunks:
+                if len(p.hunks) != len(f.hunks) or any((p.path, pi) not in pmatch for pi in range(len(p.hunks))):
+                    return None
+                covered |= {(f.path, i) for i in range(len(f.hunks))}
+            elif not hunkless_same(p, f):
+                return None
+        else:
+            side = side_of(rg)
+            hit = [pi for pi, h in enumerate(p.hunks) if any(sp[0] <= n <= sp[1] for n, _ in h.lines(side))]
+            if not hit or any((p.path, pi) not in pmatch for pi in hit):
+                return None
+            covered |= {(f.path, pmatch[(p.path, pi)]) for pi in hit}
+            if "start" in rg:
+                new["start"] = rg["start"] + shift_of(p, hit[0], f, pmatch[(p.path, hit[0])], side)
+            if "end" in rg:
+                new["end"] = rg["end"] + shift_of(p, hit[-1], f, pmatch[(p.path, hit[-1])], side)
+        out["ranges"].append(new)
+    out["delta"] = "unchanged"
+    return out, covered
+
+
+def relocate(fd, prev, cur_by, pmatch):
+    """Where a previous finding is in the current diff: {side, line[, end_line]} or None. By the shift of its
+    unchanged hunk, else by finding its anchor text again in the same file (nearest to the old line)."""
+    path, line = fd.get("file"), fd.get("line")
+    p, f = prev.get(path), cur_by.get(path)
+    if p is None or f is None or not is_int(line):
+        return None, None
+    side, end = side_of(fd), fd.get("end_line")
+    span_ = end - line if is_int(end) else None
+
+    def at(n):
+        loc = {"side": side, "line": n}
+        if span_ is not None:
+            loc["end_line"] = n + span_
+        return loc
+
+    for pi, h in enumerate(p.hunks):
+        if any(n == line for n, _ in h.lines(side)):
+            ci = pmatch.get((path, pi))
+            if ci is not None:
+                return at(line + shift_of(p, pi, f, ci, side)), "shift"
+            break
+    text = fd.get("anchor_text")
+    if isinstance(text, str) and text.strip():
+        near = sorted((abs(n - line), n) for n, t in f.shown(side).items() if t.strip() == text.strip())
+        if near:
+            return at(near[0][1]), "search"
+    return None, None
+
+
+def next_number(ids, letter_):
+    top = 0
+    for i in ids:
+        m = re.fullmatch(r"[A-Za-z]*(\d+)", i) if isinstance(i, str) else None
+        top = max(top, int(m.group(1))) if m else top
+    return f"{letter_}{top + 1}"
+
+
+def natural(i):
+    m = re.fullmatch(r"([A-Za-z]*)(\d+)", i)
+    return (m.group(1), int(m.group(2))) if m else (i, 0)
+
+
+def pair_old_hunks(prev, cur, pmatch, kinds):
+    """For each changed current hunk (path, i) the previous hunk it most likely replaced: (path, i) -> Hunk."""
+    pairs = []
+    for f in cur:
+        p = prev.get(f.path)
+        if not p:
+            continue
+        left = [pi for pi in range(len(p.hunks)) if (f.path, pi) not in pmatch]
+        for i, h in enumerate(f.hunks):
+            if kinds[(f.path, i)] != "changed":
+                continue
+            b = [r[3] + r[4] for r in h.rows if r[0] == "line"]
+            for pi in left:
+                a = [r[3] + r[4] for r in p.hunks[pi].rows if r[0] == "line"]
+                pairs.append((difflib.SequenceMatcher(None, a, b, autojunk=False).quick_ratio(), f.path, i, pi))
+    out, used = {}, set()
+    for ratio, path, i, pi in sorted(pairs, key=lambda x: -x[0]):
+        if ratio >= 0.3 and (path, i) not in out and (path, pi) not in used:
+            out[(path, i)] = prev[path].hunks[pi]
+            used.add((path, pi))
+    return out
+
+
+def cmd_round_start(args):
+    """Carry over what a fix did not touch, write the instant round file, and write the judge's input (round.json).
+    Exit 3 (and nothing written) means: do the normal full run."""
+    t = target_from(args)
+
+    def full(reason):
+        print(f"round 1 (full review): {reason}")
+        return 3
+
+    if args.fresh:
+        return full("--fresh given")
+    if not os.path.isfile(args.out):
+        return full("no previous file")
+    try:
+        with open(args.out, encoding="utf-8") as fh:
+            old = json.load(fh)
+        assert isinstance(old, dict) and isinstance(old.get("chunks"), list)
+    except (OSError, ValueError, AssertionError):
+        return full("the previous file cannot be read")
+    if old.get("status") == "pending":
+        return full("the previous file is still pending (an earlier run did not finish)")
+    diff_p = os.path.splitext(args.out)[0] + ".diff"
+    try:
+        with open(diff_p, encoding="utf-8") as fh:
+            diff_text = fh.read()
+    except OSError:
+        return full("no previous diff next to the previous file")
+    base = target_base(args.repo, t)
+    prev_base = old.get("target", {}).get("base") if isinstance(old.get("target"), dict) else None
+    if prev_base != base:
+        return full("the previous file records no base" if prev_base is None else "the base moved since the previous round")
+    prev = parse_saved_diff(diff_text)
+    if diff_text.strip() and not prev:
+        return full("the previous diff cannot be parsed")
+
+    cur = load_diff(args.repo, t)
+    cur_by = {f.path: f for f in cur}
+    kinds, match, pmatch = classify(prev, cur)
+    chunks = [c for c in old["chunks"] if isinstance(c, dict) and isinstance(c.get("id"), str)]
+    carried, covered, dropped = [], set(), []
+    for c in chunks:
+        r = carry_chunk(c, prev, cur_by, pmatch)
+        if r:
+            carried.append(r[0])
+            covered |= r[1]
+        else:
+            dropped.append(c)
+    carried_ids = {c["id"] for c in carried}
+
+    all_findings = [f for f in old.get("findings", []) if isinstance(f, dict) and isinstance(f.get("id"), str)]
+    open_findings = [f for f in all_findings if f.get("status") != "resolved"]
+    carried_f, to_judge = [], []
+    for f in open_findings:
+        loc, how = relocate(f, prev, cur_by, pmatch)
+        if how == "shift" and (f.get("chunk") in carried_ids or not f.get("chunk")):
+            carried_f.append({**f, **{k: v for k, v in loc.items() if k != "side" or "side" in f}})
+        elif f.get("level") != "checked":  # a checked finding describes code that changed: the judge re-issues it if it holds
+            to_judge.append({**f, "current": ({"file": f["file"], **loc} if loc else None)})
+
+    olds = pair_old_hunks(prev, cur, pmatch, kinds)
+    hunks = []
+    for f in cur:
+        for i, h in enumerate(f.hunks):
+            if (f.path, i) in covered:
+                continue
+            side, a, b = hunk_range(h)
+            e = {"file": f.path, "side": side, "start": a, "end": b, "status": kinds[(f.path, i)]}
+            if e["status"] == "changed":
+                e["old_text"] = hunk_text(olds[(f.path, i)]) if (f.path, i) in olds else None
+                e["new_text"] = hunk_text(h)
+            hunks.append(e)
+    whole = []
+    for f in cur:
+        if f.hunks:
+            continue
+        p = prev.get(f.path)
+        if p is not None and hunkless_same(p, f) and any(c for c in carried if any(r.get("file") == f.path for r in c["ranges"])):
+            continue
+        whole.append({"file": f.path, "status": "unchanged" if p is not None and hunkless_same(p, f) else ("changed" if p else "new")})
+    carried_files = []
+    for fe in old.get("files", []):
+        f = cur_by.get(fe.get("path")) if isinstance(fe, dict) else None
+        p = prev.get(f.path) if f else None
+        if f is not None and p is not None and ((f.hunks and all(kinds[(f.path, i)] == "unchanged" for i in range(len(f.hunks))) and len(p.hunks) == len(f.hunks))
+                                                or hunkless_same(p, f)):
+            carried_files.append(fe)
+
+    n = old["round"] + 1 if is_int(old.get("round")) and old["round"] >= 1 else 2
+    notes = load_json(args.notes, "author notes") if args.notes else {}
+    top = {k: old[k] for k in ("task", "summary", "walkthrough", "walkthrough_source", "judge_limits") if k in old}
+    state = {
+        "round": n, "previous_round": n - 1, "base": base,
+        "hunks": hunks, "whole_files": whole,
+        "changed_chunks": [
+            {"id": c["id"], "title": c.get("title"), "rationale": c.get("rationale"), "risk": c.get("risk"),
+             "files": sorted({r["file"] for r in c.get("ranges", []) if usable_range(r)}),
+             "findings": [f["id"] for f in open_findings if f.get("chunk") == c["id"]]}
+            for c in dropped
+        ],
+        "previous_findings": to_judge,
+        "carried_chunks": carried, "carried_findings": carried_f, "carried_files": carried_files,
+        "chunk_order": [c["id"] for c in chunks],
+        "used_finding_ids": [f["id"] for f in all_findings],
+        "next_ids": {"chunk": next_number([c["id"] for c in chunks], "C"), "finding": next_number([f["id"] for f in all_findings], "F")},
+        "top": top,
+    }  # fmt: skip
+    pending = {"assisted_version": 1, "status": "pending", "round": n,
+               "producer": {"name": "tuicr-assisted-trust-calibration", "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+               "target": {"vcs": "git", "scope": scope_of(t), "base": base}}  # fmt: skip
+    for k in ("task", "summary"):
+        if k in notes or k in top:
+            pending[k] = notes.get(k, top.get(k))
+    if "claims" in notes:
+        pending["claims"] = notes["claims"]
+    if "walkthrough" in notes:
+        pending["walkthrough"], pending["walkthrough_source"] = notes["walkthrough"], "author"
+    elif "walkthrough" in top:
+        pending["walkthrough"], pending["walkthrough_source"] = top["walkthrough"], top.get("walkthrough_source", "judge")
+    pending["chunks"] = carried
+    if carried_f:
+        pending["findings"] = carried_f
+    os.makedirs(os.path.dirname(os.path.abspath(args.round_out)), exist_ok=True)
+    atomic_write(args.round_out, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+    atomic_write(args.out, json.dumps(pending, indent=2, ensure_ascii=False) + "\n")
+    print(f"round {n}: {len(carried)} unchanged chunks carried, {len(hunks) + len(whole)} hunks to assess")
+    return 0
+
+
+def scope_of(t):
+    return "pr" if t.pr is not None else "worktree" if t.worktree else "range"
+
+
+def order_chunks(final, preferred):
+    """Tour order: preferred order, but a chunk only after the chunks it depends on; unknown dependencies are dropped."""
+    out, state = [], {}
+
+    def visit(i):
+        if state.get(i):
+            return
+        state[i] = 1
+        c = final[i]
+        deps = [d for d in c.get("depends_on", []) if d in final and d != i and state.get(d) != 1]
+        for d in deps:
+            visit(d)
+        if "depends_on" in c:
+            c["depends_on"] = deps
+        out.append(c)
+
+    for i in preferred:
+        visit(i)
+    return out
+
+
+def merge_round(args, judge, facts_, author):
+    if not (args.repo and has_target(args)):
+        raise Fail("--round needs --repo and a target")
+    st = load_json(args.round, "round file")
+    t = target_from(args)
+    base = target_base(args.repo, t)
+    if st.get("base") != base:
+        raise Fail("the base moved since round-start; run a full review (round-start --fresh)")
+    n = st["round"]
+    carried = {c["id"]: c for c in st["carried_chunks"]}
+    prev_ids = set(carried) | {c["id"] for c in st["changed_chunks"]}
+    jchunks = [c for c in judge.get("chunks", []) if isinstance(c, dict) and isinstance(c.get("id"), str)]
+    jids = {c["id"] for c in jchunks}
+    reopen = [i for i in judge.get("reopen", []) if isinstance(i, str)]
+    for i in reopen:
+        if i not in carried:
+            raise Fail(f"the judge reopened {i}, which is not a carried chunk")
+        if i not in jids:
+            raise Fail(f"the judge reopened {i} but returned no chunk {i}")
+    for i in jids & (set(carried) - set(reopen)):
+        raise Fail(f"the judge returned chunk {i}, which was carried over; reopen it or use another id")
+
+    final = {i: c for i, c in carried.items() if i not in reopen}
+    for c in jchunks:
+        final[c["id"]] = {**c, "delta": "changed" if c["id"] in prev_ids else "new"}
+    preferred = [i for i in st["chunk_order"] if i in final] + [c["id"] for c in jchunks if c["id"] not in st["chunk_order"]]
+    chunks = order_chunks(final, preferred)
+
+    # Answers count only for the problems the judge was asked about, and for those of a chunk it reopened.
+    # Checked findings of a reopened chunk describe code that is assessed again: dropped.
+    carried_f = [f for f in st["carried_findings"] if not (f.get("chunk") in reopen and f.get("level") == "checked")]
+    asked = {f["id"] for f in st["previous_findings"] if f.get("level") != "checked"}
+    asked |= {f["id"] for f in carried_f if f.get("chunk") in reopen and f.get("level") != "checked"}
+    given = [a for a in judge.get("previous_findings", []) if isinstance(a, dict) and isinstance(a.get("id"), str)]
+    answers = {a["id"]: a for a in given if a["id"] in asked}
+    ignored = len(given) - len(answers)
+    pool = [("carried", f) for f in carried_f] + [("judge", f) for f in st["previous_findings"] if f.get("level") != "checked"]
+    findings, unanswered = [], 0
+    for kind, f in sorted(pool, key=lambda kf: natural(kf[1]["id"])):
+        f = dict(f)
+        cur = f.pop("current", None)
+        a = answers.get(f["id"])
+        note = str(a.get("note", "")).strip() if a else ""
+        if a is None and kind == "judge":
+            unanswered += 1
+        if a and a.get("status") == "resolved":
+            if kind == "judge" and is_int(a.get("line")):
+                f.update({k: a[k] for k in ("file", "side", "line", "end_line") if k in a})
+                f.pop("anchor_text", None)
+            elif cur:
+                f.update({k: v for k, v in cur.items() if k != "file"})
+            elif kind == "judge":  # history: whatever sits at the old line number now is not what the finding was about
+                for k in ("line", "end_line", "anchor_text"):
+                    f.pop(k, None)
+            f["status"] = "resolved"
+            f["body"] = " ".join(x for x in (f.get("body", ""), f"Resolved in round {n}: {note}" if note else f"Resolved in round {n}.") if x)
+        elif kind == "judge":
+            if a and is_int(a.get("line")):
+                f.update({k: a[k] for k in ("file", "side", "line", "end_line") if k in a})
+                f.pop("anchor_text", None)
+            elif cur:
+                f.update({k: v for k, v in cur.items() if k != "file"})
+            else:
+                for k in ("line", "end_line", "anchor_text"):
+                    f.pop(k, None)
+                f["status"] = "resolved"
+                f["body"] = " ".join(x for x in (f.get("body", ""), f"(code removed in round {n})") if x)
+        findings.append(f)
+    used = set(st["used_finding_ids"])
+    for f in judge.get("findings", []):
+        if isinstance(f, dict) and isinstance(f.get("id"), str):
+            f = dict(f)
+            if f["id"] in used:
+                f["id"] = next_number(list(used) + [x["id"] for x in judge["findings"] if isinstance(x, dict) and isinstance(x.get("id"), str)], "F")
+            used.add(f["id"])
+            findings.append(f)
+
+    top = st.get("top", {})
+    g = {"assisted_version": 1, "target": {"vcs": "git", "scope": args.scope, "base": base}, "round": n}
+    for k in ("task", "summary"):
+        if k in author or k in top:
+            g[k] = author.get(k, top.get(k))
+    if "claims" in author:
+        g["claims"] = author["claims"]
+    if "walkthrough" in author:
+        g["walkthrough"], g["walkthrough_source"] = author["walkthrough"], "author"
+    elif "walkthrough" in top:
+        g["walkthrough"], g["walkthrough_source"] = top["walkthrough"], top.get("walkthrough_source", "judge")
+    if facts_.get("touches"):
+        g["touches"] = facts_["touches"]
+    g["judge_limits"] = list(dict.fromkeys(top.get("judge_limits", []) + [x for x in judge.get("judge_limits", []) if isinstance(x, str)]))
+    g["chunks"], g["findings"] = chunks, findings
+    files = {f["path"]: f for f in st["carried_files"] if isinstance(f, dict) and isinstance(f.get("path"), str)}
+    files.update({f["path"]: f for f in judge.get("files", []) if isinstance(f, dict) and isinstance(f.get("path"), str)})
+    for f in facts_["files"]:
+        files.setdefault(f["path"], {"path": f["path"], "examined": False})["facts"] = fact_strings(f)
+    g["files"] = [files[p] for p in files if p in {f["path"] for f in facts_["files"]}]
+    g["producer"] = {
+        "name": "tuicr-assisted-trust-calibration",
+        "model": args.model,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "duration_s": max(0, int(time.time()) - args.started),
+    }
+    if args.diff_out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.diff_out)), exist_ok=True)
+        atomic_write(args.diff_out, plain_diff(load_diff(args.repo, t)))
+    atomic_write(args.output, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+    print(f"merged: {len(chunks)} chunks, {len(findings)} findings, {len(g['files'])} files")
+    by = lambda d: sum(1 for c in chunks if c["delta"] == d)  # noqa: E731
+    print(f"round {n}: {by('unchanged')} unchanged, {by('changed')} changed, {by('new')} new chunks; "
+          f"{sum(1 for f in findings if f.get('status') == 'resolved')} findings resolved; {unanswered} previous findings unanswered, kept open"
+          + (f"; {ignored} answers ignored (finding not asked about)" if ignored else ""))  # fmt: skip
     return 0
 
 
@@ -911,14 +1386,44 @@ def cmd_pending(args):
     return 0
 
 
+def worktree_parent(repo):
+    """Where the judge worktrees of this repository live: a predictable place, so a leftover can be found again."""
+    gd = git(repo, "rev-parse", "--absolute-git-dir").strip()
+    return os.path.join(os.path.realpath(os.environ.get("TMPDIR") or "/tmp"), "tuicr-assisted-worktrees",
+                        hashlib.sha1(gd.encode()).hexdigest()[:16])  # fmt: skip
+
+
+def clean_leftover_worktrees(repo, parent):
+    """Remove the worktrees of this repository registered under `parent` (left by a run that died), then prune."""
+    for line in git(repo, "worktree", "list", "--porcelain").split("\n"):
+        if line.startswith("worktree ") and os.path.realpath(line[9:]).startswith(parent + os.sep):
+            path = line[9:]
+            run_git(repo, "worktree", "remove", "--force", path)
+            shutil.rmtree(path, ignore_errors=True)
+            try:
+                os.rmdir(os.path.dirname(path))  # the empty temp directory that held it
+            except OSError:
+                pass
+    run_git(repo, "worktree", "prune")
+
+
 def cmd_worktree(args):
     """Check the target's head commit out into a new detached worktree, so the judge reads the code under review
-    without touching the user's checkout. For --pr the head is the fetched pull request head."""
+    without touching the user's checkout. For --pr the head is the fetched pull request head. Without DIR it is
+    created under `${TMPDIR:-/tmp}/tuicr-assisted-worktrees/<hash of the git dir>/`, after removing any worktree
+    of this repository left there by a run that did not finish."""
     t = target_from(args)
     if t.worktree:
         raise Fail("worktree needs -r or --pr (uncommitted changes are in the checkout itself)")
-    git(args.repo, "worktree", "add", "--detach", "--quiet", args.dir, t.resolve(args.repo).head)
-    print(os.path.abspath(args.dir))
+    parent = worktree_parent(args.repo)
+    clean_leftover_worktrees(args.repo, parent)
+    if args.dir:
+        d = args.dir
+    else:
+        os.makedirs(parent, exist_ok=True)
+        d = os.path.join(tempfile.mkdtemp(dir=parent), "judge")
+    git(args.repo, "worktree", "add", "--detach", "--quiet", d, t.resolve(args.repo).head)
+    print(os.path.abspath(d))
     return 0
 
 
@@ -967,13 +1472,21 @@ def main(argv=None):
     p.add_argument("--repo")
     add_target(p, False)
     p.add_argument("--diff-out", metavar="PATH", help="also save the assessed unified diff here (needs --repo and a target)")
+    p.add_argument("--round", metavar="ROUND.json", help="merge a re-review round: the file written by round-start (needs --repo and a target)")
     p = sub.add_parser("pending")
     p.add_argument("--out", required=True)
     p.add_argument("--notes", metavar="AUTHOR.json")
+    p = sub.add_parser("round-start", help="exit 0: round file written; exit 3: do a full review")
+    p.add_argument("--repo", required=True)
+    add_target(p, True)
+    p.add_argument("--out", required=True, metavar="LOC", help="the assisted-review file's location (as `location` prints it)")
+    p.add_argument("--round-out", required=True, metavar="ROUND.json", help="where to write the judge's input")
+    p.add_argument("--notes", metavar="AUTHOR.json")
+    p.add_argument("--fresh", action="store_true", help="skip the round logic; do a full review")
     p = sub.add_parser("worktree")
     p.add_argument("--repo", required=True)
     add_target(p, True)
-    p.add_argument("dir")
+    p.add_argument("dir", nargs="?", help="default: a new directory under ${TMPDIR:-/tmp}/tuicr-assisted-worktrees/<hash>/")
     p = sub.add_parser("worktree-remove")
     p.add_argument("--repo", required=True)
     p.add_argument("dir")
@@ -993,6 +1506,8 @@ def main(argv=None):
             return cmd_worktree_remove(args)
         if args.cmd == "location":
             return cmd_location(args)
+        if args.cmd == "round-start":
+            return cmd_round_start(args)
         files_target = target_from(args)
         if args.cmd == "facts":
             print(json.dumps(facts(args.repo, files_target), indent=2, ensure_ascii=False))

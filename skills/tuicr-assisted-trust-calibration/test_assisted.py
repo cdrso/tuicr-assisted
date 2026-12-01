@@ -1,5 +1,6 @@
 """Tests for assisted.py. Run: python3 -I skills/tuicr-assisted-trust-calibration/test_assisted.py (hermetic: throwaway repos, no user git config)."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -456,9 +457,16 @@ class TestLocation(Base):
         self.assertEqual(rc, 0, out + err)
         return diff_p.read_text()
 
-    def test_location_worktree_is_since_head(self):
+    def test_location_worktree_is_since_the_head_sha(self):
         self.a_txt_repo()
-        self.assertEqual(self.loc("-w"), self.since("HEAD"))
+        head = git(self.repo, "rev-parse", "HEAD").strip()
+        self.assertEqual(len(head), 40)
+        self.assertEqual(self.loc("-w"), self.since(head))
+        first = self.loc("-w")
+        git(self.repo, "commit", "-qam", "moves HEAD")
+        second = self.loc("-w")
+        self.assertEqual(second, self.since(git(self.repo, "rev-parse", "HEAD").strip()))
+        self.assertNotEqual(first, second)
 
     def test_location_range_uses_resolved_a(self):
         self.history()
@@ -494,7 +502,7 @@ class TestLocation(Base):
         wt = self.dir / "wt"
         git(self.repo, "worktree", "add", "-q", "--detach", str(wt))
         in_wt = self.loc("-w", repo=wt)
-        self.assertEqual(in_wt, self.since("HEAD", repo=wt))
+        self.assertEqual(in_wt, self.since(git(wt, "rev-parse", "HEAD").strip(), repo=wt))
         self.assertNotEqual(in_wt, self.loc("-w"))
         self.assertIn(os.path.join("worktrees", "wt", "tuicr-assisted"), in_wt)
 
@@ -530,6 +538,48 @@ class TestLocation(Base):
             self.assertEqual(rc, 0, out + err)
             self.assertFalse(wt.exists())
         self.assertNotIn(str(wt), git(self.repo, "worktree", "list"))
+
+    def test_worktree_without_a_dir_lives_under_a_predictable_parent_and_cleans_leftovers(self):
+        self.history()
+        tmpd = self.dir / "tmpd"
+        tmpd.mkdir()
+        env = dict(GIT_ENV, TMPDIR=str(tmpd))
+        parent = tmpd / "tuicr-assisted-worktrees" / hashlib.sha1(gitdir(self.repo).encode()).hexdigest()[:16]
+        other = self.dir / "other"  # an unrelated worktree of the same repo
+        git(self.repo, "worktree", "add", "-q", "--detach", str(other))
+        target = ("-r", f"{self.c1}..{self.c2}")
+        rc, out, err = cli("worktree", "--repo", str(self.repo), *target, env=env)
+        self.assertEqual(rc, 0, out + err)
+        first = Path(out.strip())
+        self.assertEqual(git(first, "rev-parse", "HEAD").strip(), self.c2)
+        self.assertTrue(str(first).startswith(str(parent) + os.sep), first)
+        # the run dies here: no worktree-remove. The next run cleans up before it creates its own.
+        rc, out, err = cli("worktree", "--repo", str(self.repo), *target, env=env)
+        self.assertEqual(rc, 0, out + err)
+        second = Path(out.strip())
+        self.assertNotEqual(first, second)
+        self.assertFalse(first.exists())
+        listing = git(self.repo, "worktree", "list", "--porcelain")
+        self.assertNotIn(str(first), listing)
+        self.assertIn(str(second), listing)
+        self.assertIn(str(other), listing)  # unrelated worktree untouched
+        self.assertIn(str(self.repo), listing)  # so is the user's checkout
+        self.assertEqual((self.repo / "a.txt").read_text(), "one\ntwo\nthree\n")
+        cli("worktree-remove", "--repo", str(self.repo), str(second), env=env)
+
+    def test_worktree_cleanup_ignores_worktrees_outside_the_parent(self):
+        self.history()
+        tmpd = self.dir / "tmpd2"
+        tmpd.mkdir()
+        env = dict(GIT_ENV, TMPDIR=str(tmpd))
+        stray = self.dir / "stray"
+        rc, out, err = cli("worktree", "--repo", str(self.repo), "-r", f"{self.c1}..{self.c2}", str(stray), env=env)
+        self.assertEqual(rc, 0, out + err)  # an explicit dir elsewhere is not ours to clean
+        rc, out, err = cli("worktree", "--repo", str(self.repo), "-r", f"{self.c1}..{self.c2}", env=env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(stray.exists())
+        cli("worktree-remove", "--repo", str(self.repo), out.strip(), env=env)
+        cli("worktree-remove", "--repo", str(self.repo), str(stray), env=env)
 
     def test_worktree_for_three_dot_and_single_revision(self):
         self.history()
@@ -717,6 +767,471 @@ class TestPending(Base):
         self.assertIn("findings[0].status", [w for w, _ in errs])
         for ok in ("open", "resolved"):
             self.assertEqual(self.errs(self.assisted(findings=[dict(f, status=ok)])), (0, []))
+
+
+def lines40(over=None):
+    """a.txt for the round tests: l01..l40 with some lines replaced (over: {3: "text"})."""
+    over = over or {}
+    return "".join(over.get(n, f"l{n:02d}") + "\n" for n in range(1, 41))
+
+
+class TestRounds(Base):
+    """Re-review rounds: base recording, round-start, round merge."""
+
+    def setUp(self):
+        super().setUp()
+        init(self.repo)
+        write(self.repo / "a.txt", lines40())
+        write(self.repo / "b.txt", "b1\nb2\nb3\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        self.head = git(self.repo, "rev-parse", "HEAD").strip()
+        write(self.repo / "a.txt", lines40({3: "L03 edit", 4: "L04 edit", 5: "L05 edit", 30: "L30 edit"}))
+        write(self.repo / "b.txt", "b1\nB2\nb3\n")
+        rc, out, err = cli("location", "--repo", str(self.repo), "-w")
+        self.assertEqual(rc, 0, err)
+        self.loc = Path(out.strip())
+        self.tmp = self.dir / "tmp"
+        self.tmp.mkdir()
+        self.round1()
+
+    def run_cli(self, *args, ok=0):
+        rc, out, err = cli(*args)
+        self.assertEqual(rc, ok, out + err)
+        return out
+
+    def jfile(self, name, obj):
+        p = self.tmp / name
+        p.write_text(json.dumps(obj))
+        return p
+
+    def merge1(self, judge, final=True):
+        facts = self.run_cli("facts", "--repo", str(self.repo), "-w")
+        (self.tmp / "facts.json").write_text(facts)
+        jp = self.jfile("judge1.json", judge)
+        self.run_cli("merge", "--judge", str(jp), "--facts", str(self.tmp / "facts.json"), "--scope", "worktree",
+                     "--model", "m", "--started", "0", "--repo", str(self.repo), "-w",
+                     "--diff-out", str(self.loc.with_suffix(".diff")), "-o", str(self.loc))  # fmt: skip
+
+    def round1(self):
+        risk = lambda lv: {"level": lv, "source": "judge", "reasons": ["why"]}  # noqa: E731
+        fnd = lambda i, lv, f, line, ch: {"id": i, "level": lv, "category": "bug", "title": f"t{i}", "body": f"body {i}",  # noqa: E731
+                                          "failure_scenario": "x", "file": f, "line": line, "chunk": ch, "source": "judge"}  # fmt: skip
+        self.merge1({
+            "chunks": [
+                {"id": "C1", "title": "A edit", "rationale": "r1", "risk": risk("high"), "ranges": [{"file": "a.txt", "start": 3, "end": 5}]},
+                {"id": "C2", "title": "B edit", "rationale": "r2", "risk": risk("medium"), "ranges": [{"file": "a.txt", "start": 30, "end": 30}]},
+                {"id": "C3", "title": "b file", "rationale": "r3", "risk": risk("low"), "ranges": [{"file": "b.txt"}]},
+            ],
+            "files": [{"path": "a.txt", "examined": True}, {"path": "b.txt", "examined": True}],
+            "findings": [fnd("F1", "attention", "a.txt", 4, "C1"), fnd("F2", "review", "a.txt", 30, "C2"),
+                         fnd("F3", "checked", "b.txt", 2, "C3"), fnd("F4", "review", "a.txt", 3, "C1"),
+                         fnd("F5", "review", "a.txt", 5, "C1")],
+            "judge_limits": ["did not run tests"],
+        })  # fmt: skip
+        self.run_cli("check", str(self.loc), "--repo", str(self.repo), "-w", "--fix")
+
+    def fix(self):
+        """The agent's fix: edit hunk A, add a line above hunk B (same file, shifts it), add a new file."""
+        a = lines40({3: "L03 fixed", 4: "L04 edit", 30: "L30 edit"}).split("\n")
+        a.insert(12, "extra")
+        write(self.repo / "a.txt", "\n".join(a))
+        write(self.repo / "c.txt", "c\n")
+
+    def start(self, *extra, ok=0, notes=None):
+        args = ["round-start", "--repo", str(self.repo), "-w", "--out", str(self.loc),
+                "--round-out", str(self.tmp / "round.json"), *extra]  # fmt: skip
+        if notes:
+            args += ["--notes", str(self.jfile("author.json", notes))]
+        return self.run_cli(*args, ok=ok)
+
+    def loaded(self, p=None):
+        return json.loads(Path(p or self.loc).read_text())
+
+    def rj(self):
+        return json.loads((self.tmp / "round.json").read_text())
+
+    def merge2(self, judge, author=None):
+        facts = self.run_cli("facts", "--repo", str(self.repo), "-w")
+        (self.tmp / "facts2.json").write_text(facts)
+        jp = self.jfile("judge2.json", judge)
+        args = ["merge", "--judge", str(jp), "--facts", str(self.tmp / "facts2.json"), "--scope", "worktree",
+                "--model", "m", "--started", "0", "--repo", str(self.repo), "-w", "--round", str(self.tmp / "round.json"),
+                "--diff-out", str(self.loc.with_suffix(".diff")), "-o", str(self.loc) + ".tmp"]  # fmt: skip
+        if author is not None:
+            args += ["--author", str(self.jfile("author2.json", author))]
+        out = self.run_cli(*args)
+        os.replace(str(self.loc) + ".tmp", self.loc)
+        return self.loaded(), out
+
+    # -- base ----------------------------------------------------------------------------------------------------
+    def test_merge_records_the_base_sha(self):
+        g = self.loaded()
+        self.assertEqual(g["target"]["base"], self.head)
+        self.assertEqual(g["target"]["scope"], "worktree")
+
+    def test_base_is_root_without_history(self):
+        d = self.dir / "fresh"
+        d.mkdir()
+        init(d)
+        write(d / "x.txt", "x\n")
+        (self.tmp / "f.json").write_text(self.run_cli("facts", "--repo", str(d), "-w"))
+        jp = self.jfile("jx.json", {"chunks": [], "judge_limits": ["x"]})
+        self.run_cli("merge", "--judge", str(jp), "--facts", str(self.tmp / "f.json"), "--scope", "worktree", "--model", "m",
+                     "--started", "0", "--repo", str(d), "-w", "-o", str(self.tmp / "x.out"))  # fmt: skip
+        self.assertEqual(json.loads((self.tmp / "x.out").read_text())["target"]["base"], "root")
+
+    # -- round-start ---------------------------------------------------------------------------------------------
+    def test_round_start_classifies_hunks_and_prints_counts(self):
+        self.fix()
+        out = self.start()
+        self.assertEqual(out.strip(), "round 2: 2 unchanged chunks carried, 3 hunks to assess")
+        kinds = {(h["file"], h["status"]) for h in self.rj()["hunks"]}
+        self.assertEqual(kinds, {("a.txt", "changed"), ("c.txt", "new")})
+        self.assertEqual(sorted(h["status"] for h in self.rj()["hunks"]), ["changed", "changed", "new"])
+
+    def test_round_start_carries_unchanged_chunks_shifted(self):
+        self.fix()
+        self.start()
+        g = self.loaded()
+        self.assertEqual((g["status"], g["round"]), ("pending", 2))
+        self.assertEqual([c["id"] for c in g["chunks"]], ["C2", "C3"])
+        c2, c3 = g["chunks"]
+        self.assertEqual((c2["title"], c2["risk"]["level"], c2["rationale"], c2["delta"]), ("B edit", "medium", "r2", "unchanged"))
+        self.assertEqual(c2["ranges"][0]["start"], 31)
+        self.assertEqual(c2["ranges"][0]["end"], 31)
+        self.assertEqual(c3["ranges"], [{"file": "b.txt"}])
+        self.assertEqual(c3["delta"], "unchanged")
+        by = {f["id"]: f for f in g["findings"]}
+        self.assertEqual(sorted(by), ["F2", "F3"])
+        self.assertEqual(by["F2"]["line"], 31)
+        self.assertEqual(by["F3"]["line"], 2)
+        self.assertEqual(g["target"]["base"], self.head)
+
+    def test_round_start_file_passes_check_with_fix(self):
+        self.fix()
+        self.start()
+        out = self.run_cli("check", str(self.loc), "--repo", str(self.repo), "-w", "--fix")
+        self.assertTrue(json.loads(out)["ok"], out)
+
+    def test_round_start_writes_judge_input(self):
+        self.fix()
+        self.start()
+        r = self.rj()
+        self.assertEqual(r["round"], 2)
+        self.assertEqual([c["id"] for c in r["changed_chunks"]], ["C1"])
+        self.assertEqual(r["changed_chunks"][0]["title"], "A edit")
+        self.assertEqual(r["changed_chunks"][0]["risk"]["level"], "high")
+        self.assertEqual(sorted(f["id"] for f in r["previous_findings"]), ["F1", "F4", "F5"])
+        f1 = next(f for f in r["previous_findings"] if f["id"] == "F1")
+        self.assertEqual(f1["current"]["line"], 4)  # found again by its text
+        f4 = next(f for f in r["previous_findings"] if f["id"] == "F4")
+        self.assertIsNone(f4["current"])  # the line was edited
+        ch = [h for h in r["hunks"] if h["status"] == "changed" and h["file"] == "a.txt"]
+        self.assertEqual(len(ch), 2)
+        first = min(ch, key=lambda h: h["start"])
+        self.assertEqual((first["side"], first["start"], first["end"]), ("new", 3, 4))
+        self.assertIn("+L03 edit", first["old_text"])
+        self.assertIn("+L03 fixed", first["new_text"])
+        self.assertEqual([c["id"] for c in r["carried_chunks"]], ["C2", "C3"])
+
+    def test_round_start_uses_new_author_notes(self):
+        self.fix()
+        self.start(notes={"claims": ["#1: fixed L03"], "summary": "new summary"})
+        g = self.loaded()
+        self.assertEqual(g["claims"], ["#1: fixed L03"])
+        self.assertEqual(g["summary"], "new summary")
+
+    def test_round_start_nothing_changed_carries_everything(self):
+        out = self.start()
+        self.assertEqual(out.strip(), "round 2: 3 unchanged chunks carried, 0 hunks to assess")
+
+    def test_round_start_full_review_cases(self):
+        def full(*extra, reason):
+            rc, out, err = cli("round-start", "--repo", str(self.repo), "-w", "--out", str(self.loc),
+                               "--round-out", str(self.tmp / "round.json"), *extra)  # fmt: skip
+            self.assertEqual(rc, 3, out + err)
+            self.assertTrue(out.startswith("round 1 (full review): "), out)
+            self.assertIn(reason, out)
+
+        before = self.loc.read_text()
+        full("--fresh", reason="--fresh")
+        self.assertEqual(self.loc.read_text(), before)  # exit 3 leaves the file alone
+        # pending previous
+        g = json.loads(before)
+        g["status"] = "pending"
+        self.loc.write_text(json.dumps(g))
+        full(reason="pending")
+        self.loc.write_text(before)
+        # no .diff
+        self.loc.with_suffix(".diff").rename(self.tmp / "keep.diff")
+        full(reason="diff")
+        (self.tmp / "keep.diff").rename(self.loc.with_suffix(".diff"))
+        # base moved
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "moved")
+        full(reason="base")
+        # no previous file
+        self.loc.unlink()
+        full(reason="no previous")
+
+    def test_round_start_whole_file_chunk_of_a_binary_file(self):
+        write(self.repo / "data.bin", b"\x00\x01v1")
+        git(self.repo, "add", "-N", "data.bin")
+        g = self.loaded()
+        g["chunks"].append({"id": "C4", "title": "bin", "risk": {"level": "low", "source": "judge"}, "ranges": [{"file": "data.bin"}]})
+        self.merge1({"chunks": g["chunks"], "judge_limits": ["x"]})
+        out = self.start()
+        self.assertEqual(out.strip(), "round 2: 4 unchanged chunks carried, 0 hunks to assess")
+        self.merge2({})
+        write(self.repo / "data.bin", b"\x00\x01v2")
+        out = self.start()
+        self.assertEqual(out.strip(), "round 3: 3 unchanged chunks carried, 1 hunks to assess")
+        self.assertEqual(self.rj()["whole_files"], [{"file": "data.bin", "status": "changed"}])
+
+    # -- merge --round ---------------------------------------------------------------------------------------------
+    def test_merge_round_marks_findings_and_deltas(self):
+        self.fix()
+        self.start()
+        judge = {
+            "chunks": [
+                {"id": "C1", "title": "A edit (fixed)", "rationale": "r1b", "risk": {"level": "low", "source": "judge", "reasons": ["ok"]},
+                 "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                {"id": "C4", "title": "c file", "rationale": "r4", "ranges": [{"file": "c.txt"}]},
+            ],
+            "files": [{"path": "a.txt", "examined": True}, {"path": "c.txt", "examined": True}],
+            "findings": [{"id": "F6", "level": "review", "category": "test", "title": "new", "body": "b", "failure_scenario": "s",
+                          "file": "c.txt", "line": 1, "chunk": "C4", "source": "judge"}],
+            "previous_findings": [
+                {"id": "F1", "status": "open", "note": "still there"},
+                {"id": "F4", "status": "resolved", "note": "added the missing test"},
+                {"id": "F5", "status": "open", "note": "x"},
+            ],
+            "judge_limits": ["did not run the fix"],
+        }  # fmt: skip
+        g, out = self.merge2(judge)
+        self.assertNotIn("status", g)
+        self.assertEqual(g["round"], 2)
+        self.assertEqual([c["id"] for c in g["chunks"]], ["C1", "C2", "C3", "C4"])
+        self.assertEqual([c["delta"] for c in g["chunks"]], ["changed", "unchanged", "unchanged", "new"])
+        by = {f["id"]: f for f in g["findings"]}
+        self.assertEqual(sorted(by), ["F1", "F2", "F3", "F4", "F5", "F6"])
+        self.assertEqual(by["F1"].get("status", "open"), "open")
+        self.assertEqual(by["F1"]["line"], 4)
+        self.assertEqual(by["F2"]["line"], 31)
+        self.assertEqual(by["F4"]["status"], "resolved")
+        self.assertIn("added the missing test", by["F4"]["body"])
+        self.assertEqual(by["F5"]["status"], "resolved")  # open, but its code is gone and the judge gave no new place
+        self.assertTrue(by["F5"]["body"].endswith("(code removed in round 2)"), by["F5"]["body"])
+        self.assertEqual(g["target"]["base"], self.head)
+        self.assertIn("did not run tests", g["judge_limits"])
+        self.assertIn("did not run the fix", g["judge_limits"])
+        self.assertIn("round 2", out)
+        self.assertIn("L03 fixed", self.loc.with_suffix(".diff").read_text())
+        rep = json.loads(self.run_cli("check", str(self.loc), "--repo", str(self.repo), "-w", "--fix"))
+        self.assertTrue(rep["ok"], rep)
+
+    def test_merge_round_judge_gives_a_new_place_for_an_open_finding(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}],
+                 "previous_findings": [{"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "open", "note": "n", "file": "a.txt", "line": 3}]}  # fmt: skip
+        g, _ = self.merge2(judge)
+        f5 = next(f for f in g["findings"] if f["id"] == "F5")
+        self.assertEqual((f5.get("status", "open"), f5["line"]), ("open", 3))
+
+    def with_checked_finding(self):
+        """Round 1 again, with a `checked` finding in C1 (the chunk the fix changes)."""
+        g = self.loaded()
+        chk = {"id": "F6", "level": "checked", "category": "other", "title": "Bad input rejected before the write", "body": "validated",
+               "file": "a.txt", "line": 4, "chunk": "C1", "source": "judge"}  # fmt: skip
+        self.merge1({"chunks": g["chunks"], "files": g["files"], "findings": g["findings"] + [chk], "judge_limits": ["x"]})
+        self.run_cli("check", str(self.loc), "--repo", str(self.repo), "-w", "--fix")
+
+    C1_JUDGE = {"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]}
+    C4_JUDGE = {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}
+
+    def test_checked_finding_of_a_changed_chunk_is_dropped_not_resolved(self):
+        self.with_checked_finding()
+        self.fix()
+        self.start()
+        self.assertEqual(sorted(f["id"] for f in self.rj()["previous_findings"]), ["F1", "F4", "F5"])  # problems only
+        judge = {"chunks": [self.C1_JUDGE, self.C4_JUDGE],
+                 "previous_findings": [{"id": "F6", "status": "resolved", "note": "validation moved"},
+                                       {"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "resolved", "note": "n"}]}  # fmt: skip
+        g, out = self.merge2(judge)
+        self.assertNotIn("F6", [f["id"] for f in g["findings"]])
+        self.assertIn("1 answers ignored", out)
+
+    def test_reopened_chunk_drops_its_checked_findings_and_can_resolve_its_problems(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [self.C1_JUDGE, self.C4_JUDGE, {"id": "C2", "title": "B again", "ranges": [{"file": "a.txt", "start": 31, "end": 31}]},
+                            {"id": "C3", "title": "b again", "ranges": [{"file": "b.txt"}]}],
+                 "reopen": ["C2", "C3"],
+                 "previous_findings": [{"id": "F2", "status": "resolved", "note": "fixed"}, {"id": "F3", "status": "resolved", "note": "x"},
+                                       {"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "resolved", "note": "n"}]}  # fmt: skip
+        g, out = self.merge2(judge)
+        by = {f["id"]: f for f in g["findings"]}
+        self.assertEqual(by["F2"]["status"], "resolved")  # a problem of a reopened chunk may be answered
+        self.assertNotIn("F3", by)  # the checked finding described code that is assessed again
+        self.assertIn("1 answers ignored", out)  # F3: checked, so never asked
+
+    def test_merge_round_ignores_answers_for_ids_not_asked(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [self.C1_JUDGE, self.C4_JUDGE],
+                 "previous_findings": [{"id": "F99", "status": "resolved", "note": "?"}, {"id": "F2", "status": "resolved", "note": "carried, not reopened"},
+                                       {"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "resolved", "note": "n"}]}  # fmt: skip
+        g, out = self.merge2(judge)
+        by = {f["id"]: f for f in g["findings"]}
+        self.assertEqual(by["F2"].get("status", "open"), "open")
+        self.assertIn("2 answers ignored", out)
+
+    def test_merge_round_unanswered_finding_stays_open(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}]}  # fmt: skip
+        g, out = self.merge2(judge)
+        f1 = next(f for f in g["findings"] if f["id"] == "F1")
+        self.assertEqual(f1.get("status", "open"), "open")
+        self.assertIn("unanswered", out)
+
+    def test_merge_round_renumbers_clashing_finding_ids(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}],
+                 "findings": [{"id": "F1", "level": "review", "title": "new one", "file": "c.txt", "line": 1, "chunk": "C4"}],
+                 "previous_findings": [{"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "resolved", "note": "n"}]}  # fmt: skip
+        g, _ = self.merge2(judge)
+        ids = [f["id"] for f in g["findings"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(next(f for f in g["findings"] if f["title"] == "new one")["id"], "F6")
+        self.assertEqual(next(f for f in g["findings"] if f["id"] == "F1")["title"], "tF1")
+
+    def test_merge_round_reopen_replaces_a_carried_chunk(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C2", "title": "B again", "ranges": [{"file": "a.txt", "start": 31, "end": 31}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}],
+                 "reopen": ["C2"]}  # fmt: skip
+        g, _ = self.merge2(judge)
+        by = {c["id"]: c for c in g["chunks"]}
+        self.assertEqual((by["C2"]["title"], by["C2"]["delta"]), ("B again", "changed"))
+        self.assertNotIn("risk", by["C2"])
+
+    def test_merge_round_reopen_without_a_chunk_is_an_error(self):
+        self.fix()
+        self.start()
+        jp = self.jfile("judge2.json", {"chunks": [], "reopen": ["C2"]})
+        (self.tmp / "facts2.json").write_text(self.run_cli("facts", "--repo", str(self.repo), "-w"))
+        rc, out, err = cli("merge", "--judge", str(jp), "--facts", str(self.tmp / "facts2.json"), "--scope", "worktree", "--model", "m",
+                           "--started", "0", "--repo", str(self.repo), "-w", "--round", str(self.tmp / "round.json"), "-o", str(self.tmp / "o.json"))  # fmt: skip
+        self.assertEqual(rc, 2)
+        self.assertIn("C2", err)
+
+    def test_merge_round_author_replies_become_claims_and_task_is_kept(self):
+        self.fix()
+        self.start()
+        g, _ = self.merge2({}, author={"claims": ["#2: added the test"]})
+        self.assertEqual(g["claims"], ["#2: added the test"])
+        self.assertEqual([c["id"] for c in g["chunks"]], ["C2", "C3"])
+
+    def test_merge_round_refuses_a_moved_base(self):
+        self.fix()
+        self.start()
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "moved")
+        jp = self.jfile("judge2.json", {})
+        (self.tmp / "facts2.json").write_text(self.run_cli("facts", "--repo", str(self.repo), "-w"))
+        rc, out, err = cli("merge", "--judge", str(jp), "--facts", str(self.tmp / "facts2.json"), "--scope", "worktree", "--model", "m",
+                           "--started", "0", "--repo", str(self.repo), "-w", "--round", str(self.tmp / "round.json"), "-o", str(self.tmp / "o.json"))  # fmt: skip
+        self.assertEqual(rc, 2)
+        self.assertIn("base", err)
+
+    def test_ids_stay_stable_over_three_rounds(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}],
+                 "previous_findings": [{"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "resolved", "note": "n"}]}  # fmt: skip
+        self.merge2(judge)
+        write(self.repo / "d.txt", "d\n")  # round 3: only a new file
+        out = self.start()
+        self.assertEqual(out.strip(), "round 3: 4 unchanged chunks carried, 1 hunks to assess")
+        g = self.loaded()
+        self.assertEqual([c["id"] for c in g["chunks"]], ["C1", "C2", "C3", "C4"])
+        self.assertEqual(g["round"], 3)
+        self.assertEqual(sorted(f["id"] for f in g["findings"]), ["F1", "F2", "F3"])  # resolved ones are history, not carried
+
+    def test_merge_round_resolved_without_a_place_becomes_history_without_a_line(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}],
+                 "previous_findings": [{"id": "F1", "status": "open", "note": "n"}, {"id": "F4", "status": "resolved", "note": "fixed it"},
+                                       {"id": "F5", "status": "open", "note": "n"}]}  # fmt: skip
+        self.merge2(judge)
+        rep = json.loads(self.run_cli("check", str(self.loc), "--repo", str(self.repo), "-w", "--fix"))
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual([w for w in rep["warnings"] if "findings" in w["where"]], [])
+        by = {f["id"]: f for f in self.loaded()["findings"]}
+        for i in ("F4", "F5"):  # F4 judged resolved, F5 gone: both are history, not pinned to whatever sits at the old line
+            self.assertEqual(by[i]["status"], "resolved")
+            self.assertEqual(by[i]["file"], "a.txt")
+            for k in ("line", "end_line", "anchor_text"):
+                self.assertNotIn(k, by[i])
+        self.assertIn("fixed it", by["F4"]["body"])
+        self.assertEqual(by["F1"]["anchor_text"], "L04 edit")  # an open finding is still anchored
+
+    def test_merge_round_resolved_with_a_known_place_moves_with_it(self):
+        self.fix()
+        self.start()
+        judge = {"chunks": [{"id": "C1", "title": "t", "ranges": [{"file": "a.txt", "start": 3, "end": 3}, {"file": "a.txt", "start": 13, "end": 13}]},
+                            {"id": "C4", "title": "c", "ranges": [{"file": "c.txt"}]}],
+                 "previous_findings": [{"id": "F1", "status": "resolved", "note": "n"}, {"id": "F4", "status": "resolved", "note": "n"},
+                                       {"id": "F5", "status": "resolved", "note": "n"}]}  # fmt: skip
+        g, _ = self.merge2(judge)
+        self.assertEqual(next(f for f in g["findings"] if f["id"] == "F1")["line"], 4)
+
+    def test_check_fix_never_touches_anchor_text_of_a_resolved_finding(self):
+        g = self.loaded()
+        g["findings"][0].update(status="resolved")
+        g["findings"][0].pop("anchor_text", None)
+        g["findings"][1].pop("line")
+        g["findings"][1].pop("anchor_text", None)
+        g["findings"][1]["status"] = "resolved"
+        p = self.dir / "r.json"
+        p.write_text(json.dumps(g))
+        rc, out, err = cli("check", str(p), "--repo", str(self.repo), "-w", "--fix")
+        rep = json.loads(out)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(rep["warnings"], [])
+        fs = json.loads(p.read_text())["findings"]
+        self.assertNotIn("anchor_text", fs[0])
+        self.assertNotIn("anchor_text", fs[1])
+        self.assertIn("anchor_text", fs[2])  # open findings are still filled
+
+    # -- check -----------------------------------------------------------------------------------------------------
+    def test_check_resolved_finding_that_no_longer_anchors_is_a_warning(self):
+        g = self.loaded()
+        g["findings"][0].update(status="resolved", line=90, end_line=90)
+        g["findings"][0].pop("anchor_text", None)
+        p = self.dir / "r.json"
+        p.write_text(json.dumps(g))
+        rc, out, err = cli("check", str(p), "--repo", str(self.repo), "-w")
+        rep = json.loads(out)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(rep["unanchored"], [])
+        self.assertTrue(any("findings[0]" in w["where"] for w in rep["warnings"]), rep)
 
 
 if __name__ == "__main__":

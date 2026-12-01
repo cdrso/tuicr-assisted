@@ -1,6 +1,6 @@
 ---
 name: tuicr-assisted-trust-calibration
-description: Build an assisted-review file (ordered chunks, risk with reasons, overview, independent AI-review findings) for a code change and show it in tuicr. Use when the user asks for an assisted review, a trust-calibrated review, a review guide, or this skill by name, for uncommitted changes, a commit range, a commit or a GitHub pull request, typically right after an agent finished a change.
+description: Build an assisted-review file (ordered chunks, risk with reasons, overview, independent AI-review findings) for a code change and show it in tuicr. Use when the user asks for an assisted review, a trust-calibrated review, a review guide, or this skill by name, for uncommitted changes, a commit range, a commit or a GitHub pull request, typically right after an agent finished a change, or to refresh it after the agent addressed review comments.
 ---
 
 # tuicr-assisted-trust-calibration
@@ -31,7 +31,7 @@ until the final file replaces the pending one.
 1. **Locate the tools.** Resolve through the skill directory's real path, never the cwd:
    ```bash
    SKILL_DIR=$(realpath <skill directory>)   # the directory that contains this SKILL.md
-   ASSISTED_PY="$SKILL_DIR/assisted.py"; JUDGE_MD="$SKILL_DIR/judge.md"
+   ASSISTED_PY="$SKILL_DIR/assisted.py"; JUDGE_MD="$SKILL_DIR/judge.md"; JUDGE_ROUND_MD="$SKILL_DIR/judge-round.md"
    ```
    Run everything as `python3 -I "$ASSISTED_PY" ...`. Record `START=$(date +%s)`.
 
@@ -60,9 +60,14 @@ until the final file replaces the pending one.
    no network when they are already there); the diff is the pull request's merge base against its head, like GitHub's
    Files changed tab. If the diff is empty, tell the user there is nothing to review and stop.
    `location` prints the absolute path of the final file and creates its directory:
-   `<git dir>/tuicr-assisted/since/<BASE>.json` for a local change (BASE is the full SHA of the old side, `HEAD` for
-   `-w`, `root` when there is none), `<git dir>/tuicr-assisted/pr/<host>/<owner>/<repo>/<N>.json` for a pull request.
-   A file already at `LOC` from an earlier run of the same change is replaced by the next steps.
+   `<git dir>/tuicr-assisted/since/<BASE>.json` for a local change (BASE is the full SHA of the old side: the full SHA of HEAD
+   for `-w`, `root` when there is none), `<git dir>/tuicr-assisted/pr/<host>/<owner>/<repo>/<N>.json` for a pull request.
+   A file already at `LOC` from an earlier run of the same change is replaced by the next steps. If it has
+   `"status": "pending"` and is older than 30 minutes, an earlier run was interrupted and left it behind (tuicr
+   would show "AI review running" for it indefinitely): treat it as leftover, it is overwritten by the normal flow,
+   and tell the user once that the earlier run did not finish. If one exists and the
+   user asked for the assisted review again after the agent fixed review comments, this is a re-review round: see
+   "Round 2 and later" below, which changes steps 5 to 9.
 
 4. **Author notes, only if you are in the conversation that produced this change.** Otherwise skip this step: the
    judge writes the walkthrough and nothing else is author-sourced. Write `$TMP/author.json`:
@@ -105,9 +110,11 @@ until the final file replaces the pending one.
    the fetched head for `--pr N`), which the user's checkout may not be at, so read it in a temporary detached
    worktree outside the repository (the user's checkout is not touched):
    ```bash
-   WT=$(mktemp -d)/judge
-   python3 -I "$ASSISTED_PY" worktree --repo R <target> "$WT"
+   WT=$(python3 -I "$ASSISTED_PY" worktree --repo R <target>)
    ```
+   It prints the new worktree's path, under `${TMPDIR:-/tmp}/tuicr-assisted-worktrees/<hash of the git dir>/`. Before
+   it creates one it removes any worktree of this repository registered under that directory, so one left behind by
+   a run that was cut off does not accumulate.
    Remove it when the judge is done and also if anything fails or you stop before that (run this in the same
    shell command that runs the judge, or in a cleanup step you cannot skip; it is safe to run twice):
    `python3 -I "$ASSISTED_PY" worktree-remove --repo R "$WT"`.
@@ -140,7 +147,7 @@ until the final file replaces the pending one.
    Pass `--author` only if the author file exists. `--scope` is `worktree` for `-w`, `range` for `-r`, `pr` for
    `--pr`. `--model` is the judge's model id: the one you chose, else your agent's configured model (a subagent
    usually runs on yours; for example `model` in `~/.codex/config.toml`). Never a placeholder such as "default".
-   It prints `merged: N chunks, M findings, K files`. Do not add `checks` unless you ran real tests.
+   It records the review's base commit in the file (`target.base`, which a later round compares) and prints `merged: N chunks, M findings, K files`. Do not add `checks` unless you ran real tests.
    Field rules (the script applies them): author notes supply `task`/`summary`/`claims`/`walkthrough`
    (`walkthrough_source: "author"`, else the judge's, `"judge"`); judge chunks/files/findings pass through unchanged,
    and changed files the judge omitted get `examined: false`; facts supply `touches` and per-file `facts` strings.
@@ -162,6 +169,45 @@ until the final file replaces the pending one.
    `cargo build --release` in the skill's repository enables the in-tuicr assisted review.
    When the user says they're done, read their comments with `tuicr review comments --repo R` (upstream tuicr skill
    workflow); act only on comments they wrote.
+
+## Round 2 and later
+
+The reviewer read a round, left comments in tuicr, and the agent changed the code. Asking for the assisted review
+again refreshes the file instead of redoing it: what the fix did not touch is carried over with its ids, risk and
+findings, and only the changed code is assessed again. tuicr keeps the reviewer's approvals of unchanged hunks by
+itself.
+
+Run steps 1 to 4 as usual. In a round, the author notes (step 4) are these, and nothing else changes: `claims` = your
+replies to the reviewer's comments, one entry per comment number in the numbering of the tuicr export you answered
+(`"#3: added the missing test"`, `"#5: declined, the retry is deliberate because ..."`); `task` is unchanged and is
+taken from the previous round when you give none. Then, instead of the `pending` command of step 5:
+```bash
+python3 -I "$ASSISTED_PY" round-start --repo R <target> --out "$LOC" --round-out "$TMP/round.json" [--notes "$TMP/author.json"]
+```
+- Exit 0, it prints `round N: X unchanged chunks carried, Y hunks to assess`. It has already written the pending
+  file for round N (carried chunks and findings at their new line numbers, your new notes) and `$TMP/round.json`.
+  Do not run `pending`. The reviewer's tuicr usually still has the change open and reloads the file by itself: open
+  tuicr only if none is running (the rest of step 5), and tell the user one line: round N, X chunks carried over, Y
+  hunks being assessed. If `Y` is 0 and you have no replies to check, skip the judge and use `{}` as `judge.json`.
+- Exit 3, it prints `round 1 (full review): <reason>` (no previous file, the base moved after a rebase or a new
+  commit, the previous run did not finish, `--fresh`). Nothing was written; do the full run of steps 5 to 9. The
+  user can ask for a full review by saying so; pass `--fresh` then.
+
+Step 6: the judge prompt is the full text of `$JUDGE_MD`, then the full text of `$JUDGE_ROUND_MD`, then the same
+input lines plus `Round: $TMP/round.json`. The judge reads the whole numbered diff but writes chunks and findings only
+for the changed code, answers for each previous finding whether it is resolved or still open, may reopen a carried
+chunk, and checks each reply in `claims` against the change.
+
+Step 7: add `--round "$TMP/round.json"` to the `merge` command (`--repo`, the target and `--diff-out` are required
+with it). It keeps carried chunks (minus reopened ones) and judge chunks (`delta` `changed` when the id existed
+before, else `new`), carries open findings, marks previous findings resolved or open as the judge said (a finding
+whose code is gone is marked resolved; `checked` findings of changed or reopened chunks are dropped, the judge re-issues the ones that still hold; answers for findings it was not asked about are ignored and counted in the summary line), and records the round. If it stops with an error about the judge's
+`reopen` or chunk ids, give the message to the judge once, as in step 8. If the base moved while you worked (it says
+so), run the whole thing again with `--fresh`. Steps 8 and 9 are unchanged: `check` passes only when every range and
+open finding anchors; a resolved finding is history: when its code is gone it has no `line` or `anchor_text`, and `check` neither requires
+one nor fills one.
+
+The final message is unchanged, except that the counts line starts with `round N ·`.
 
 ## Final message
 
