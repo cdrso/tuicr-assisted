@@ -2,7 +2,7 @@
 
 AI-assisted code review for human-in-the-loop agentic development.
 
-It helps you understand your coding agent's changes fast, so that you can review them yourself. The AI does not
+This is a tool that helps you understand your coding agent's changes fast, so that you can review them yourself. The AI does not
 review the code for you. It prepares a map of the change: what it is for, how it splits into parts, which parts are
 risky and why, and which lines deserve a closer look. You read the code in that order and you decide.
 
@@ -35,7 +35,7 @@ The ideas behind `tuicr-assisted` come from JetBrains Research and Lund Universi
   know where your attention is needed before you read a line.
 - **Then the code, part by part,** with the specific concerns shown on the lines they refer to.
 
-They call this trust calibration: spending review effort in proportion to the risk of each part of the change.
+This is called trust calibration: spending review effort in proportion to the risk of each part of the change.
 `tuicr-assisted` applies it in a terminal code reviewer, so you get to an understanding of the change quickly. The
 review itself stays with you.
 
